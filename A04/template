@@ -1,0 +1,94 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Osprey • A04</title>
+<style>body{margin:0;background:radial-gradient(#fff,#dbe7ee);font:15px system-ui;color:#17364d;overflow:hidden}canvas{display:block;touch-action:none}header,footer{position:absolute;left:4%;pointer-events:none;text-shadow:0 0 6px white}header{top:5%}footer{bottom:5%}small{letter-spacing:3px;font-weight:700;color:#08797e}h1{font-size:36px;margin:4px 0}button{pointer-events:auto;border:1px solid #adbfcb;border-radius:6px;padding:9px;background:white;margin:3px;cursor:pointer;color:inherit}b{color:#017879}#info{position:absolute;right:4%;bottom:6%;text-align:right;pointer-events:none;text-shadow:0 0 6px white}@media(max-width:750px){#info{display:none}body{font-size:12px}h1{font-size:24px}}</style>
+<style>
+button,select{color:#13364a;background:#ffffffed;border:1px solid #acc1cb;border-radius:7px;font:600 13px system-ui;padding:9px;margin:2px;cursor:pointer}button.on{background:#144258;color:white}
+header,footer,#side{background:#f8fcfdef;border-radius:13px;padding:13px 17px;box-shadow:0 1px 6px #21354414;left:2%}header{top:3%}h1{font-size:24px}footer{bottom:3%;max-width:93%}#side{position:absolute;top:3%;left:auto;right:2%;max-width:310px;font-size:13px}select{max-width:255px}#label{padding:4px 2px;font-size:13px}#legend{line-height:2} @media(max-width:750px){#side{top:14%;padding:6px;font-size:10px}header,footer{padding:5px}button,select{padding:4px;font-size:11px}h1{font-size:16px}#legend{display:none}}</style>
+<header><small>OSPREY &nbsp; / &nbsp; A04</small><h1 id="title"></h1><span id="sub"></span></header>
+<div id=side><b>LOCATION camera · <span id=angle></span>° down</b><br><input style="width:230px;accent-color:#087e75" id=tilt type=range min=0 max=90 value=45 oninput="draw()"><br><span id=hits></span><br><label><input type=checkbox id=cone checked onchange="draw()">Show sightlines</label><hr><button id=V onclick="tail='V';draw()">Inverted V</button><button id=H onclick="tail='H';draw()">H-tail</button><br><button id=wire onclick="show=!show;draw()">Harness</button><button id=stack onclick="lift=!lift;draw()">Lift upper trays</button><div id=selectbox><select id=pick onchange="draw()"></select><div id=legend></div></div></div>
+<footer><div id=label>Drag to orbit · Scroll to zoom · Click a part to inspect</div><div id=menu></div></footer>
+<script>THREELIB</script>
+<script>
+const T=THREE,scene=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,1,10000),r=new T.WebGLRenderer({antialias:true,alpha:true}),objs=[]
+document.body.appendChild(r.domElement);r.setPixelRatio(Math.min(devicePixelRatio,2));r.outputEncoding=T.sRGBEncoding
+for(let [n,c,g,v,f] of MODELJSON){
+ let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(v.flat(),3));geo.setIndex(f.flat());geo.computeVertexNormals()
+ let o=new T.Mesh(geo,new T.MeshStandardMaterial({color:new T.Color('#'+c).convertSRGBToLinear(),side:T.DoubleSide,roughness:.65}))
+ o.name=n;o.group=g;scene.add(o);objs.push(o)
+}
+scene.add(new T.HemisphereLight(0xffffff,0x9db4d2,.72))
+let sun=new T.DirectionalLight(0xfff6ec,.57);sun.position.set(-3,-2,5);scene.add(sun)
+let a,e,z,mode=0
+let tail='V',lift=false,show=false
+const $=s=>document.getElementById(s),colors={Power:'#d83724',Supply:'#f6960c',Camera:'#b22fcf',Signal:'#1886e0',Sensor:'#2cc694'}
+const views=[
+['Aircraft',-.58,.56,1,[110,0,15],'1.80 m span · Cruise position'],
+['Detached',-1.1,.27,1.12,[90,0,-138],'Closed pod · Pins withdrawn · Ground only'],
+['Skeleton',-.86,.74,1.1,[124,0,0],'Skin hidden · Internal load paths'],
+['Pod',-1.28,.42,2.15,[-36,0,-100],'Closed unit · Wing removed'],
+['Top access',-1.57079,1.57079,2.27,[-26,0,-100],'Lid removed · Nose left'],
+['Wiring',-1.42,1.19,2.38,[-26,0,-95],'Bundle centrelines · Select a run to isolate'],
+['Dock',-1.09,-.35,3.3,[108,0,-77],'Pin and connector envelopes · Ground only'],
+['Tail',-0.87,.6,1.92,[620,0,86],'Same boom spacing · 630 mm'],['Camera',-.79,-.49,4.15,[PX-70,0,PZ-60],'Pitch only · 66° × 41° assumed field']]
+views.forEach(([n],i)=>{let b=document.createElement('button');b.textContent=n;b.onclick=()=>view(i);$('menu').append(b)})
+const routes=ROUTESJSON
+$('pick').add(new Option('All routes',''))
+$('legend').innerHTML=Object.entries(colors).map(([n,c])=>'<span style="color:'+c+'">● </span>'+n).join(' &nbsp; ')
+for(let r0 of routes){
+ let pts=r0.points.map(p=>new T.Vector3(...p))
+ let path=new T.CurvePath()
+ for(let j=1;j<pts.length;j++)path.add(new T.LineCurve3(pts[j-1],pts[j]))
+ let obj=new T.Mesh(new T.TubeGeometry(path,120,r0.d/2,8,false),new T.MeshBasicMaterial({color:colors[r0.kind]}))
+ obj.name=r0.name;obj.route=r0;scene.add(obj);objs.push(obj)
+ $('pick').add(new Option(r0.name+' · '+r0.mm+' mm',r0.name))
+}
+function view(i){mode=i;[,a,e,z]=views[i];show=[2,5,6].includes(i);lift=false;$('pick').value='';draw()}
+const sweep=SWEEPDATA,pivot=new T.Vector3(PX,0,PZ)
+const fan=new T.Group();scene.add(fan)
+const glass=new T.Vector3(-31,0,0)
+for(let i of [-1,1])for(let j of [-1,1]){
+ let corner=new T.Vector3(-186,i*100.66,j*57.96)
+ let end=new T.Vector3(-186,i*100.66,-j*57.96)
+ fan.add(new T.Line(new T.BufferGeometry().setFromPoints([glass,corner,end]),new T.LineBasicMaterial({color:0x068677})))
+}
+fan.add(new T.Line(new T.BufferGeometry().setFromPoints([glass,new T.Vector3(-200,0,0)]),new T.LineBasicMaterial({color:0xff7722})))
+function draw(){
+ const ang=+$('tilt').value,rot=-ang*Math.PI/180
+ $('angle').textContent=ang
+ $('hits').textContent=sweep[ang]+' / 187 rays blocked · V-tail sample'
+ $('hits').style.color=sweep[ang]?'#a43613':'#087e75'
+ fan.visible=$('cone').checked&&[0,3,8].includes(mode)
+ fan.position.copy(pivot);fan.rotation.y=rot
+
+ r.setSize(innerWidth,innerHeight);let w=Math.max(1040,780*innerWidth/innerHeight)/z,h=w*innerHeight/innerWidth
+ Object.assign(cam,{left:-w,right:w,top:h,bottom:-h});cam.updateProjectionMatrix()
+ let center=new T.Vector3(...views[mode][4])
+ cam.position.set(-3000*Math.cos(a)*Math.cos(e),3000*Math.sin(a)*Math.cos(e),3000*Math.sin(e)).add(center);cam.up.set(0,0,1);cam.lookAt(center)
+ let podOnly=[3,4,5,8].includes(mode),split=mode==1||mode==6
+ for(let opt of $('pick').options){let t=routes.find(r=>r.name==opt.value);opt.hidden=!!t&&(['V','H'].includes(t.group)&&t.group!=tail||podOnly&&t.group!='pod')}
+ if($('pick').selectedOptions[0].hidden)$('pick').value=''
+ let sel=$('pick').value
+ for(let o of objs){
+ let g=o.route?.group||o.group,pod=['moving','shell','cover','bay','upper','lid','pod'].includes(g)
+ o.visible=(!podOnly||pod)&&(!['H','V'].includes(g)||g==tail)
+ if(mode==2&&['shell','lid','skin'].includes(g)||[4,5].includes(mode)&&g=='lid'||g=='upper'&&lift)o.visible=false
+ if(o.route)o.visible=o.visible&&show&&(!sel||sel==o.name)&&!(lift&&['Backup to changeover','Converter to Pi 5','Camera to Pi CSI'].includes(o.name))
+ let ghost=!o.route&&((show&&['shell','lid','skin'].includes(g))||(show&&sel&&g!='pin'))
+ o.material.transparent=!!ghost;o.material.opacity=ghost?.16:1;o.material.depthWrite=!ghost
+ o.position.set(0,g=='pin'&&split?(o.name.startsWith('Port')?-65:65):0,pod&&split?(mode==6?-118:-315):0)
+ if(g=='moving'){o.rotation.y=rot;o.position.add(pivot).sub(pivot.clone().applyAxisAngle(new T.Vector3(0,1,0),rot))}
+ if(mode==6&&!['dock','pin','shell','lid','bay'].includes(g)&&!o.route)o.visible=false
+ }
+ $('title').textContent=views[mode][0]+'  /  '+(tail=='V'?'Inverted V':'H-tail')
+ $('sub').textContent=views[mode][5]
+ $('selectbox').hidden=!show
+ for(let id of ['V','H','wire','stack'])$(id).className=(id==tail||id=='wire'&&show||id=='stack'&&lift)?'on':''
+ $('stack').hidden=![2,4,5].includes(mode)
+ Array.from($('menu').children).forEach((b,i)=>b.className=mode==i?'on':'')
+ r.render(scene,cam)
+}
+let p;let canvas=r.domElement
+canvas.onpointerdown=t=>{p=[t.x,t.y];canvas.setPointerCapture(t.pointerId)}
+canvas.onpointermove=t=>{if(p){a+=(t.x-p[0])*.006;e=Math.max(-1.57,Math.min(1.57,e+(t.y-p[1])*.006));p=[t.x,t.y];draw()}}
+canvas.onpointerup=t=>{p=null;let ray=new T.Raycaster();ray.setFromCamera({x:t.x/innerWidth*2-1,y:1-2*t.y/innerHeight},cam);let hit=ray.intersectObjects(objs.filter(o=>o.visible&&!o.material.transparent))[0];if(hit){let o=hit.object,s=new T.Box3().setFromObject(o).getSize(new T.Vector3());document.getElementById('label').textContent=o.route?o.name+" · "+o.route.mm+" mm":o.name.replaceAll("_"," ")+'  /  '+s.toArray().map(Math.round).join(' × ')+' mm'}}
+canvas.onwheel=t=>{z=Math.min(6,Math.max(.5,z*Math.exp(-t.deltaY*.001)));draw()};onresize=draw;view(8)
+</script>
