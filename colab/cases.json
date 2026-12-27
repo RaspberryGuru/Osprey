@@ -1,0 +1,28 @@
+{
+  "curve": {
+    "sha256": "d8cbe6f3d15a50cd947cd54102d4d6e4e2a60670f8671c786001a1cb4af8f459",
+    "parts": [
+      "curve.tar.gz.00"
+    ]
+  },
+  "native6": {
+    "sha256": "cf4aad932819eeb8d46d6e0e1f3ab55eb5824fc31eb9b4bae124fbd08e31a869",
+    "parts": [
+      "native6.tar.gz.00"
+    ]
+  },
+  "curve8": {
+    "sha256": "8b43b6b6614cf85d398178d6edf0fe36ede8fd7d7884f82473bbcfd9fce3c666",
+    "parts": [
+      "curve8.tar.gz.00",
+      "curve8.tar.gz.01"
+    ]
+  },
+  "curve10": {
+    "sha256": "60c1ec11ea865cd08029c4c6e6e148ab279be522f7bb56ee78aa7f3e03385159",
+    "parts": [
+      "curve10.tar.gz.00",
+      "curve10.tar.gz.01"
+    ]
+  }
+}
