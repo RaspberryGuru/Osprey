@@ -24,5 +24,13 @@
       "curve10.tar.gz.00",
       "curve10.tar.gz.01"
     ]
+  },
+  "curve12": {
+    "sha256": "6c925dcbacd9da083c82945fc86cda66023fb3555541cbbfdc76aba2aa292cf2",
+    "parts": [
+      "curve12.tar.gz.00",
+      "curve12.tar.gz.01",
+      "curve12.tar.gz.02"
+    ]
   }
 }
