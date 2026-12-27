@@ -1,0 +1,59 @@
+<!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width, initial-scale=1">
+<title>Osprey | First generation</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:radial-gradient(ellipse at 50% 45%,#203a4d,#091827);font:14px system-ui;color:#e6f2fa}canvas{display:block;touch-action:none;cursor:grab}header,nav,footer{position:fixed;top:4%;left:3.5%;z-index:1}header,footer{pointer-events:none}nav{left:auto;right:3.5%;text-align:right}small{color:#71daca;font:bold 12px monospace;letter-spacing:2px}h1{font-size:clamp(21px,2.2vw,36px);margin:6px 0 3px}button{margin:2px;padding:8px 13px;background:#192e40;border:1px solid #4a657a;border-radius:6px;color:#daecfd;font:600 13px system-ui;cursor:pointer}button:hover{border-color:#56dcc8}button.on{background:#8aebdd;color:#122432}footer{display:flex;top:auto;bottom:4%;right:3.5%;justify-content:space-between;align-items:flex-end}p{margin:5px 0;color:#b9cfde;font-size:13px}#legend{width:min(365px,42%)}#bar{height:9px;margin:9px 0 4px;border-radius:4px}#scale{display:flex;justify-content:space-between;font-size:12px}#forces{font-variant-numeric:tabular-nums;font-weight:600}#modes{margin-top:4px}
+@media(max-width:930px){header{top:2%}nav{top:130px;left:3%;text-align:left}button{font-size:11px;padding:6px 8px}p,body{font-size:11px}footer{flex-direction:column-reverse;align-items:start;bottom:1.5%}#legend{width:85%;margin-bottom:6px}#help{display:none}}
+</style>
+<header><small>OSPREY &nbsp; / &nbsp; GENERATION 01</small><h1 id="title"></h1><div id="forces"></div><p id="angles"></p></header>
+<nav><div id="designs"></div><div id="modes"></div><div id="views"></div></nav>
+<footer><div><b id="chord"></b><p id="twist"></p><p id="help">Drag to rotate · Scroll to zoom · Click A07 for the control</p></div><div id="legend"><span id="caption"></span><div id="bar"></div><div id="scale"></div></div></footer>
+<script>LIBRARY</script><script>
+const T=THREE,report=CASEDATA,$=x=>document.getElementById(x),sc=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,.1,15),ren=new T.WebGLRenderer({antialias:true,alpha:true})
+const el=ren.domElement;ren.setPixelRatio(Math.min(devicePixelRatio,2));document.body.appendChild(el)
+let active='C1',mode=0,focus=0,a=-.63,b=.52,z=1,wire=false,drag=null;
+const geo=new T.BufferGeometry(),mat=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide})
+
+for(let j of [1,-1]){let m=new T.Mesh(geo,mat);m.scale.y=j;sc.add(m)}
+function button(parent,label,f){let el=document.createElement('button');el.innerText=label;el.onclick=f;$(parent).append(el);return el}
+function highlight(id,i){Array.from($(id).children).forEach((e,k)=>e.className=k===i?'on':'')}
+for(let name of Object.keys(report))button('designs',name,()=>{active=name;load()})
+;['Pressure','Δ pressure','Wing movement'].forEach((name,i)=>button('modes',name,()=>{mode=i;load()}))
+function view(f,x,y,w){focus=f;a=x;b=y;z=w;draw()}
+button('views','Aircraft',()=>view(0,-.63,.52,1))
+button('views','Top',()=>view(0,-Math.PI/2,1.570796,1))
+button('views','Outer wing',()=>view(1,-1.78,1.04,1))
+button('views','Mesh',()=>{mat.wireframe=!mat.wireframe;draw()})
+function load(){
+ let d=report[active],base=report.A07;geo.setIndex(d.tri)
+ const fmt=(x,k=2)=>(x>0?'+':'')+x.toFixed(k)
+ highlight('designs',Object.keys(report).indexOf(active));highlight('modes',mode)
+ $('title').textContent=active+'   /   '+['Surface pressure','Pressure change','Wing displacement'][mode]
+ $('forces').textContent='Lift '+d.L.toFixed(3)+' N   ·   Drag '+d.D.toFixed(3)+' N   ·   Adjusted ΔD '+fmt(d.delta*1000,1)+' mN'
+ $('angles').textContent='14 m/s  ·  '+d.alpha.toFixed(3)+'°  ·  Mean forces from 0.6 to 1.0 s'
+ $('chord').textContent='Chord at 670 / 900 mm     '+fmt(d.p[0])+'%   /   '+fmt(d.p[1])+'%'
+ $('twist').textContent='Washout change     '+fmt(d.p[2])+'°   /   '+fmt(d.p[3])+'°'
+ $('caption').textContent=['Pressure coefficient at 1 s','ΔCp vs. A07 at 1 s, including incidence change','Distance from A07 wall mesh (mm)'][mode]
+ const rgb=[],values=[[-1.5,1],[-.075,.075],[0,24]][mode],pal=mode===2?['#4a5e76','#238c99','#72edd0','#ffd273','#fb7449']:['#2347be','#33c6f5','#edf4ef','#f99245','#ca2638'],cols=pal.map(h=>new T.Color(h))
+ $('bar').style.background='linear-gradient(90deg,'+pal.join(',')+')'
+ $('scale').innerHTML=Array.from({length:5},(_,i)=>'<span>'+Number((values[0]+i*(values[1]-values[0])/4).toFixed(4))+'</span>').join('')
+ for(let i=0;i<d.cp.length;i++){
+ let t=d.cp[i]
+ if(mode===1)t-=base.cp[i]
+ if(mode===2)t=1000*Math.hypot(...[0,1,2].map(j=>d.xyz[i*3+j]-base.xyz[i*3+j]))
+ let val=Math.min(3.99999,Math.max(0,(t-values[0])*4/(values[1]-values[0]))),k=Math.floor(val)
+ rgb.push(...cols[k].clone().lerp(cols[k+1],val-k).toArray())
+ }
+ geo.setAttribute('position',new T.Float32BufferAttribute(d.xyz,3));geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));geo.computeBoundingSphere();draw()
+}
+function draw(){
+ ren.setSize(innerWidth,innerHeight)
+ let ratio=innerWidth/innerHeight,w=(focus?.37:1.15)*Math.max(1,.77*ratio)/z,h=w/ratio
+ Object.assign(cam,{left:-w,right:w,top:h,bottom:-h});cam.updateProjectionMatrix()
+ let x=focus?.125:.14,y=focus?.698:0
+ cam.position.set(x-4*Math.cos(a)*Math.cos(b),y+4*Math.sin(a)*Math.cos(b),4*Math.sin(b));cam.up.set(0,0,1);cam.lookAt(x,y,0);ren.render(sc,cam)
+}
+el.onpointerdown=e=>{drag=[e.x,e.y];el.setPointerCapture(e.pointerId)}
+el.onpointermove=e=>{if(drag){a+=(e.x-drag[0])*.006;b=Math.max(-1.57,Math.min(1.57,b+(e.y-drag[1])*.006));drag=[e.x,e.y];draw()}}
+el.onpointerup=el.onpointercancel=()=>drag=null;el.onwheel=e=>{z=Math.max(.5,Math.min(6,z*Math.exp(-e.deltaY*.001)));draw()}
+onresize=draw;load()
+</script>

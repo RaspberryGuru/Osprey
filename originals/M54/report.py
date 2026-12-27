@@ -1,0 +1,65 @@
+from pathlib import Path
+from figures import label
+import numpy as np,csv,base64,json,html
+def read(f):return list(csv.DictReader(open(f+'.csv')))
+def bycase(f):return {r['case']:r for r in read(f)}
+def get(n,key):return float(rows[n][key])
+def tbl(cols,data):
+ return '<div class="scroll"><table><thead><tr>'+''.join(f'<th>{s}</th>' for s in cols)+'</tr></thead><tbody>'+''.join('<tr>'+''.join(f'<td>{v}</td>' for v in r)+'</tr>' for r in data)+'</tbody></table></div>'
+def img(f,alt):return '<figure><img alt="'+alt+'" src="data:image/png;base64,'+base64.b64encode(Path(f+'.png').read_bytes()).decode()+'"><figcaption>'+alt+'</figcaption></figure>'
+rows=bycase('runs');q=bycase('quality');p=json.loads(Path('pilot.json').read_text())
+a,b,c,h='native6','native8','native10','adapt6'
+D,L,M='drag_N','lift_N','Cm'
+def delta(j,i,k):return get(j,k)-get(i,k)
+def pct(j,i,k):return 100*delta(j,i,k)/get(i,k)
+def profile(i,y):return next(r for r in read('profiles') if r['case']==i and float(r['y_mm'])==y)
+def chord(i,y):
+ r=profile(i,y);return float(r['wall_chord_mm'])-float(r['CAD_chord_mm'])
+reg={(r['case'],r['region']):np.array([float(r[k]) for k in ('D_N','L_N')]) for r in read('regions')}
+diff={k:reg[c,k]-reg[b,k] for i,k in reg if i==b}
+big=max(diff,key=lambda k:abs(diff[k][0]))
+def row(i):
+ return [label(i),f"{int(rows[i]['cells']):,}",f'{get(i,L):.3f}',f'{get(i,D):.3f}',f'{get(i,M):+.4f}',f"{get(i,'LD'):.2f}",'Pass' if rows[i]['steady']=='True' else 'Fail']
+def change(i,j,ttl):
+ return [ttl,f'{delta(j,i,L):+.3f}',f'{pct(j,i,L):+.2f}%',f'{delta(j,i,D):+.3f}',f'{pct(j,i,D):+.2f}%',f'{delta(j,i,M):+.4f}']
+doc="""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Osprey A07 · M5.4</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f5;color:#1b3549;font:16px/1.54 system-ui,sans-serif}main{max-width:1050px;margin:24px auto;background:white;padding:0 5% 38px;border-top:6px solid #078584}header{margin:0 -5.6% 32px;padding:34px 5.6% 28px;background:#142f45;color:white}h1{font-size:clamp(28px,4vw,43px);line-height:1.12;letter-spacing:-.03em;margin:10px 0 14px}h2{margin:40px 0 12px;font-size:24px;letter-spacing:-.025em;border-top:1px solid #cbdce2;padding-top:20px}p{max-width:91ch}header p{color:#d9e8ee}strong{color:#007270}small{font-size:12px;font-weight:700;color:#7be0d3;letter-spacing:.14em}b{font-weight:650}.scroll{overflow:auto;margin:16px 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums;font-size:14px}td,th{padding:8px 10px;text-align:right;border-bottom:1px solid #dae5eb}td:first-child,th:first-child{text-align:left}th{background:#e8f1f3}tr:nth-child(even){background:#f6f9fb}img{display:block;width:100%;height:auto}figure{margin:22px 0 14px}figcaption{font-size:14px;color:#4b6778;margin-top:6px}aside{padding:13px 18px;background:#fff1e6;color:#703916;border-left:4px solid #ed823c}code{font-size:.9em}details{margin:16px 0}summary{cursor:pointer;color:#006d71;font-weight:600}@media print{main{margin:0;padding:0}header{background:white;color:#142f45;margin:auto}header p,small{color:#142f45}figure,tr,.scroll{break-inside:avoid}td,th{font-size:10px;padding:4px}h2{break-after:avoid}}
+</style></head><body><main><header><small>OSPREY &nbsp; / &nbsp; M5.4 &nbsp; / &nbsp; NUMERICAL VERIFICATION</small>
+<h1>A07 at 14 m/s and 8° incidence</h1><p>Full airframe in symmetric cruise · Sealed parametric exterior · OpenFOAM v1912 · CPU, double precision</p></header>"""
+doc+=f"""<aside><b>Hold the design search.</b> The finest regular grid gives {get(c,L):.2f} N lift and {get(c,D):.2f} N drag. Drag changes by {abs(pct(c,b,D)):.1f}% from N8 to N10, above the 2% screening limit. The load estimates remain sensitive to how the equations and walls are discretized.</aside>
+<p>At this one incidence the fine-grid lift is {37.33-get(c,L):.2f} N below the earlier 37.33 N comparison load. The implied aerodynamic power is {14*get(c,D):.0f} W at that lower lift. Neither number establishes trimmed level flight, electrical consumption or endurance. No wind-tunnel or flight data were available.</p>
+{img('map_adapt6','Adaptive pass. Orange rings mark the 46 selected pressure jumps on the simulated half. The opposite half is mirrored. The pressure map shows the final frame with the colour scale clipped for readability.')}
+<h2>01 &nbsp; Numerical repeatability</h2>
+<p>Each steady run used 160 SIMPLE iterations. The table gives the final 20-iteration means. The last column checks iteration drift only. N6, N8 and N10 use the same refinement regions with progressively smaller background cells. The local pass starts from N6 sizing and uses its pressure field to place extra cells.</p>"""
+doc+=tbl(['Case','Half cells','Lift N','Drag N','Pitch Cₘ','L/D','Steady'],[row(i) for i in rows])
+doc+=f"""<p>The regular grid sequence changes lift non-monotonically. At the same time drag changes by {abs(delta(c,b,D)):.3f} N between the two finer grids. That shift alone is much larger than the roughly 0.009 N separating the earlier A07 and C2 pilots. There is no support for ranking changes that small.</p>"""
+doc+=tbl(['Comparison','Δ lift N','Δ lift','Δ drag N','Δ drag','Δ Cₘ'],[change(a,b,'N6 → N8'),change(b,c,'N8 → N10'),change(a,h,'N6 → local pass'),change(a,'far6','N6 → fixed wall, larger box'),change(a,'wide6','N6 → remeshed larger box'),change('voxel6',a,'Raster → CAD, N6 settings')])
+doc+=f"""<p>Changes use the first case as the denominator. As a conservative screening rule I applied the earlier domain limits of 2% drag, 3% lift and 0.01 absolute Cₘ to the fine pair as well. The earlier mesh limits of 2%, 10% and 0.02 also fail on drag. This is a sensitivity test. The mesh topology and layer coverage vary, so Richardson extrapolation would be unreliable.</p>
+{img('loads','Histories begin at iteration 40 to exclude startup excursions. The dotted line marks the comparison load. Linear upwind runs start from the corresponding upwind solution. SIMPLE iterations do not represent physical time.')}
+<h2>02 &nbsp; Where the forces change</h2>
+<p>The largest absolute drag change in this breakdown occurs in <b>{big.lower()}</b> ({diff[big][0]:+.3f} N). The table compares pressure integrated over the final wall, with shear shown separately. These are geometric partitions, so differences include changes in the flow arriving from upstream.</p>"""
+doc+=tbl(['Region','N8 drag N','N10 drag N','Δ drag N','Δ lift N'],[[k,f'{reg[b,k][0]:.3f}',f'{reg[c,k][0]:.3f}',f'{v[0]:+.3f}',f'{v[1]:+.3f}'] for k,v in diff.items()])
+doc+=f"""<p>The tail starts at x = 730 mm. Aft hardware spans 480–730 mm and includes the rear lift unit, beam and segments of the booms. Ahead of 480 mm the span bands split at 290, 520 and 774 mm. The stationary propeller blades are simplified solids, so this study cannot establish their real drag.</p>
+<p>Independent integration of pressure on the saved polygons agrees with OpenFOAM's final pressure-only drag and lift to within {max([get(i,'error_N') for i in rows]+[p['error_N']]):.2g} N. This checks force extraction and the half-model scaling within OpenFOAM. It does not establish physical accuracy or verify the GPU solver.</p>
+<h2>03 &nbsp; Surface fidelity</h2>
+<p>The geometry comes from the A07 parametric lofts, root blends and exterior hardware. Gmsh produced 640,654 triangles on a closed surface including a 50 mm extension past the symmetry plane. The two disconnected solids are the main half-body and rudder. The full STEP mirrors the exact clipped half before triangulation. Its span is 1,800 mm and all three solids passed reimport checks.</p>
+<p>Surface triangles and flow faces are separate. The mesher used geometry-based refinement for the wing, tip, root, tail, fuselage, exposed hardware and wake. One remesh targeted high pressure jumps and two small edge patches at 600 mm span. The nominal finest spacing there was 0.122 mm. Across the two test boxes, 455 leading-edge and 535 trailing-edge wall faces had median √area of 0.120 and 0.119 mm respectively.</p>"""
+doc+=tbl(['Wall','Chord error at 600.1 mm','Chord error at 865.1 mm'],[[label(i),f'{chord(i,600.1):+.3f} mm',f'{chord(i,865.1):+.3f} mm'] for i in ['prior','voxel6',a,b,c,h]])
+doc+=f"""<p>Negative values mean a shorter chord. A near-exact cut at 600.1 mm coexists with a {abs(chord(h,865.1)):.2f} mm error near the curved tip. The local pass combines all 46 pressure markings, both edge probes and a new fit. Its total load change cannot be attributed to the probes alone.</p>
+{img('profiles','CAD contours use the native surface triangles. Dots show CFD polygon intersections in the lower panels. Axes are scaled separately to reveal thin features.')}
+{img('map_native10','N10 regular grid. Colours use the same scales as the adaptive pass.')}
+<h2>04 &nbsp; Boundaries, solver and the GPU discrepancy</h2>
+<p>With the near mesh held fixed, doubling the far-field distances changes lift by {pct('far6',a,L):+.2f}% and drag by {pct('far6',a,D):+.2f}%. Rebuilding the larger box at matching nominal spacing changed the wall face count from 22,373 to 24,801. That trial also tests meshing variability. The stretched comparison keeps all vertices inside ±1.5 m unchanged and coarsens the distant cells.</p>
+<p>The original L4 air2 log gave 12.082 N lift. Replacing the raster surface with CAD under N6 settings changed lift by {delta(a,'voxel6',L):+.2f} N. The boundary and surface checks here do not explain a 26.09 N gap to the earlier 38.176 N OpenFOAM pilot. Thin-surface crossings, transfer between GPU grid levels and near-wall resolution remain separate hypotheses. The GPU method remains unqualified.</p>
+<p>Repeating the 1 s transient on N6 yielded <b>{p['avg'][1]:.3f} N lift, {p['avg'][0]:.3f} N drag and {p['avg'][2]:+.4f} Cₘ</b> over (0.6, 1] s. The earlier transient used a different wall and 155,003 cells. This repeat started from N6 iteration 160 with the same 2 ms step, Euler time integration and two pressure correctors as the pilot. Mean Courant number was {p['CoMean']:.3f} and peak {p['CoPeak']:.1f}. The high peak precludes a time-resolution claim. Using all 200 steps in the averaging window avoids selecting just one phase. Even steps exceed odd steps by {p['even'][1]-p['odd'][1]:.3f} N lift and {p['even'][0]-p['odd'][0]:.3f} N drag. A period-two signal merits a smaller step, even when averages appear stable.</p>
+<p>Switching momentum convection to gradient-limited linear upwind changed the histories substantially. Both linear upwind trials failed pitch drift and are diagnostic only. Separate an unsteady wake from numerical oscillation with a time-step study before using the higher-order loads.</p>
+<h2>05 &nbsp; Quality and limits</h2>
+<p>Standard checkMesh passed. Extended geometry checks flagged concave cells and locally weak cell geometry. N8 and N10 also retained faces below the 0.05 interpolation-weight threshold. Five prism layers were requested. Partial extrusion and y⁺ in the wall-function buffer range make shear and separation uncertain. The solver also bounded negative turbulence variables during iterations. Counts are in quality.csv.</p>"""
+doc+=tbl(['Mesh','Mean layers','Mean y⁺','Max y⁺','Low determinant','Concave','Low weight'],[[label(i),q[i]['avg_layers'],f"{get(i,'yavg'):.1f}",f"{get(i,'ymax'):.0f}",q[i]['low_determinant_cells'],q[i]['concave_cells'],q[i]['low_weight_faces']] for i in [a,b,c,h,'voxel6','wide6','far6']])
+doc+='<details><summary>Show drift and continuity</summary><p>Pass limits are 1% lift and drag, 0.002 absolute Cₘ and 10⁻⁴ local continuity. Compare the last two 20-iteration windows.</p>'
+doc+=tbl(['Run','Drag drift %','Lift drift %','Pitch drift','Local error'],[[label(i),f"{get(i,'dD_pct'):.4f}",f"{get(i,'dL_pct'):.4f}",f"{get(i,'dCm'):.6f}",f"{get(i,'local'):.2e}"] for i in rows])+'</details>'
+doc+="""<p>Air density 1.204 kg/m³, kinematic viscosity 1.51 × 10⁻⁵ m²/s, k–ω SST with wall functions and fully turbulent flow. Reference area 0.405 m² full span, chord 0.226815 m, pitch about +y at (79, 0, −52) mm in the CFD frame. The aerodynamic model is shifted up 60 mm from the assembly coordinates. The half-box extends from −3 to 6 m in x, 0 to 3 m in y and ±3 m in z. Uniform velocity on inlet, side, top and bottom, fixed outlet pressure, symmetry at y = 0, no-slip aircraft.</p>
+<p>Camera tilted 45°, stationary rear propeller, motors, mounts, skids, tail and booms. Internal passages are sealed. Front propellers, GNSS, propulsion, cooling flow, roughness, transition, sideslip, gusts, trim and structural motion are excluded. The half-domain suppresses asymmetric wakes. The model gives no stability, safety or flight approval.</p>
+<aside><b>Next test.</b> Keep A07 fixed. Improve the junction and rear hardware mesh, enforce consistent wall layers, then repeat the higher-order comparison on two grids with smaller physical time steps. Require the drag change to fall below the screening limit before evaluating more airframes.</aside></main></body></html>"""
+Path('Osprey-M54.html').write_text(doc)

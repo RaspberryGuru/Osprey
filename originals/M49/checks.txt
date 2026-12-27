@@ -1,0 +1,30 @@
+sm_89 NVRTC compilation passed 57576 bytes
+sm_90 NVRTC compilation passed 59640 bytes
+sm_120 NVRTC compilation passed 76432 bytes
+Dry run passed. All stage transitions, output files, repeat launch, near-limit stop, GPU rejection and release requests verified with test doubles.
+CPU probe steps, elapsed time and maximum absolute shifted population
+0 0.11970785499943304 0.009566976
+50 15.021419168999273 0.014754297
+100 30.380260811998596 0.013940724
+150 45.190493941998284 0.014170134
+200 60.474267498997506 0.01409113
+250 76.80737630099975 0.0138224745
+300 93.60216125599982 0.013529068
+350 109.84128627599785 0.013378165
+400 126.71130430199992 0.013147571
+
+40 cells 2194916 bytes
+Requested stage preflight
+Experiment bd98bc8f9f1f · inputs verified
+CPU equation checks passed. Uniform drift 2.1e-09, zero flow, positive obstacle drag and exact restart.
+PASS: 24 masks, stage prerequisites and limits, hard stops, lost-session accounting, integrity fallback and exact split-run recovery.
+6 mm screening geometry  •  A07, C2, three cluster winners and random controls
+A07        8.000°   solid cells 66,852   row control
+C2         7.981°   solid cells 67,315   row 6343
+winner1    8.015°   solid cells 66,623   row 2713
+random1    8.043°   solid cells 66,547   row 2633
+winner2    7.985°   solid cells 66,884   row 685
+random2    7.917°   solid cells 67,030   row 2771
+winner3    8.014°   solid cells 66,818   row 3334
+random3    7.982°   solid cells 66,826   row 1096
+CPU preflight complete. No GPU timings or flight results inferred.

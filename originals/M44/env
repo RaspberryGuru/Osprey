@@ -1,0 +1,3 @@
+export FOAM_ETC=/tmp/foam/usr/share/openfoam/etc WM_PROJECT_DIR=/tmp/foam/usr/share/openfoam WM_PROJECT_VERSION=v1912
+export PATH=/tmp/foam/usr/bin:$PATH LD_LIBRARY_PATH=/tmp/foam/usr/lib:/tmp/foam/usr/lib/x86_64-linux-gnu
+export PYTHONPATH=/tmp/cad OPENBLAS_NUM_THREADS=1

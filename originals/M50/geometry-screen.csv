@@ -1,0 +1,15 @@
+mesh_mm,candidate,row,nominal_chord_change_mm,shift0_mm,shift25_mm,shift50_mm,shift75_mm,spanwise_rms_signal_mm,spanwise_rms_error_mm,phase_sign_flip,flag
+8,C2,6343,11.029,11.294,10.824,13.882,13.412,12.437,6.045,False,resolved chord signal
+8,winner1,2713,-8.759,-14.824,0.471,-6.824,-17.647,9.815,9.969,True,review
+8,random1,2633,-10.383,-16.0,-0.471,-9.176,-17.647,11.636,9.74,False,resolved chord signal
+8,winner2,685,-2.519,-8.0,5.882,-3.529,-9.882,2.869,9.151,True,review
+8,random2,2771,-0.709,-8.706,7.294,-0.471,-10.353,0.829,9.872,True,review
+8,winner3,3334,-3.144,-6.353,0.235,-10.588,-7.059,3.552,6.311,True,review
+8,random3,1096,-3.831,-7.294,4.706,-8.941,-8.0,4.305,7.908,True,review
+6,C2,6343,11.052,11.333,9.6,8.0,9.467,12.464,5.041,False,resolved chord signal
+6,winner1,2713,-8.751,-1.867,-14.533,-17.867,-2.8,9.815,9.772,False,resolved chord signal
+6,random1,2633,-10.377,-4.667,-16.267,-18.4,-3.733,11.638,9.381,False,resolved chord signal
+6,winner2,685,-2.505,2.533,-7.867,-9.867,2.4,2.854,8.359,True,review
+6,random2,2771,-0.714,6.4,-6.0,-8.267,4.8,0.832,8.785,True,review
+6,winner3,3334,-3.13,-2.533,-6.8,-7.733,2.133,3.539,6.13,True,review
+6,random3,1096,-3.82,-2.933,-9.6,-10.0,2.667,4.297,7.684,True,review

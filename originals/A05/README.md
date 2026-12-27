@@ -1,0 +1,9 @@
+# Osprey A05 • CAD review
+
+Open Osprey-A05.html locally in a WebGL-enabled browser. Use the bottom buttons to isolate features, the top buttons for orthographic views and click any part for its name. To remove the pod for service, see Pod released followed by Lid lifted. These are illustrative positions. Use Aircraft to reset.
+
+The 69-solid STEP assembly uses millimetres with +x aft, +y starboard and +z up. The .step contains solid outer wing envelopes, two separate pod shells, indicative structure, seven internal equipment envelopes, camera and simplified hardware. The wing root extends 320 mm forward at the center plane, blending back to the normal planform over 290 mm per side. The pod uses smoothly lofted rounded cross-sections and a conformal cap split at z = −68 mm. The nominal maximum width is 184 mm. Beyond 774 mm per side the outer planform curves inward and the tip reference rises 40 mm. The 1,800 mm projected span and 2° twist are retained.
+
+Review geometry only. Spar, mount and propeller representations are schematic. Several solids deliberately intersect. The lid follows the same skin with zero nominal seam clearance. Detailed latches, retaining pins, cabling, installation allowances and manufacturing joints are deferred. The bay check tests each of the seven equipment boxes against the hollow interior only. It does not establish an extraction path, available cooling or flightworthiness. The prior mass and CG estimates in the legacy mass module are not updated for A05. No CFD was performed for this revision.
+
+To regenerate, use Python with CadQuery 2.8 and NumPy. Run python model.py and then python viewer.py in this directory with CAMERA=Belly (default). The viewer embeds Three.js. The included build log records STEP reimport and individual enclosure checks.

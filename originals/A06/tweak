@@ -1,0 +1,13 @@
+from pathlib import Path
+p=Path('template.html')
+s=p.read_text().replace('<aside>', '''<aside><div id="release" hidden style="pointer-events:auto;background:#ffffffdd;border-radius:9px;padding:10px;margin-bottom:6px"><label for="move">Pod separation &nbsp; <b id="dist"></b></label><br><input style="width:220px;accent-color:#146989" type="range" id="move" min="0" max="420" value="320"></div>''')
+s=s[:s.index('modes=[[')]+"""modes=[['Aircraft','Wing lowered 60 mm • 1,800 mm span • H-tail','A06   /   Wing centre section forms the bay roof'],['Wing root','The pod opens at the seam below the wing.','Upper shell and both roots form one solid'],['Wingtip','The outer 126 mm curves upward and tapers inward.','Starboard tip • 40 mm rise at the reference line'],['Pod released','Slide the pod down to expose the equipment.','Illustrative separation • ground service only'],['Open bay','The electronics leave with the lower pod.','Seven internal equipment envelopes • tilt camera below'],['Skeleton','Both spars stay with the wing.','Flight controller lowered 15 mm for clearance'],['Roof underside','View into the wing centre section from below.','Carbon spars cross the open cavity']];
+function isPod(o){return ['shell','moving','bay','cover'].includes(o.group)}
+$('move').oninput=()=>{for(let o of objs)if(isPod(o))o.position.z=-Number($('move').value);$('dist').textContent=$('move').value+' mm';draw()};
+"""+s[s.index('function btn'):]
+s=s.replace("if(view==0){", """$('release').hidden=mode!==3;$('dist').textContent=$('move').value+' mm';
+ if(view==0){if(mode==6){a=-1.97;e=-.94}if(mode==3){a=-1.99;e=.39}""").replace("pod=['shell','lid','moving','bay','cover'].includes(g)","pod=isPod(o)").replace("mode===4?pod:mode===5?!['shell','skin','lid'].includes(g)","mode===6?['roof','spar'].includes(g):mode===4?pod:mode===5?!['shell','skin','roof'].includes(g)").replace("mode==3&&pod?-340:mode==4&&g=='lid'?220:0","mode==3&&pod?-Number($('move').value):0").replace("if(mode==1)center.set(-22,0,-40)","if(mode==1||mode==6)center.set(-22,0,-88)").replace('new V(112,795,20)','new V(112,795,-40)').replace("center.set(112,750,20)","center.set(112,750,-40)").replace('if(mode===1)sz.set(1130,710,0)','if(mode===1||mode===6)sz.set(1130,710,0)')
+s=s.replace('o.position.z=mode==3','o.position.z=mode==3').replace('draw(true)','draw(true)').replace('if(mode==4){a=-1.96;e=.62}', 'if(mode==4){a=-1.84;e=.86}')
+p.write_text(s)
+p=Path('render.py')
+p.write_text(p.read_text().replace("'Lid lifted'","'Open bay'").replace("'Side','Top'","'Side','Top','Roof underside'"))

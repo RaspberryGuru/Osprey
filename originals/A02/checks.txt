@@ -1,0 +1,12 @@
+Main_Battery_6S clear downward 250 mm
+DC_DC_Power_Converter clear downward 250 mm
+Emergency_Battery clear downward 250 mm
+ELRS_Receiver clear downward 250 mm
+Raspberry_Pi_5 clear downward 250 mm
+Matek_H743_WLITE_Flight_Controller clear downward 250 mm
+KU5P_FPGA_Board clear downward 250 mm
+Main_Battery_6S to GNSS mm 853.9731930544516
+KU5P_FPGA_Board to GNSS mm 583.5865893636443
+Rear_Lift_Motor to GNSS mm 394.38352276314725
+DC_DC_Power_Converter to GNSS mm 1060.673189293406
+KU5P to converter mm 352.0

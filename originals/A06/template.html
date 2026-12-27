@@ -1,0 +1,65 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Osprey • A06 | Shape review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;color:#1c3647;font:14px system-ui;background:radial-gradient(ellipse at 50% 36%,#fff,#d7e4ec)}canvas{display:block;touch-action:none;cursor:grab}header,footer,nav,aside{position:absolute;left:3%;z-index:1}header,nav{top:4%}header,aside{pointer-events:none}nav{right:3%;left:auto;text-align:right}h1{font-size:clamp(20px,2.1vw,38px);letter-spacing:-.7px;margin:6px 0}small{font:600 11px monospace;letter-spacing:2px;color:#176577}footer{bottom:4%;right:3%;display:flex;align-items:end;justify-content:space-between;gap:12px;pointer-events:none}footer div{pointer-events:auto}button{background:#ffffffd9;border:1px solid #a6bdc999;border-radius:7px;color:#1c3647;padding:9px 12px;font:600 13px system-ui;cursor:pointer;margin:2px}button:hover{background:#fff;border-color:#147186}button.on{background:#173d51;color:white}aside{bottom:calc(4% + 55px);font-size:13px}#note{max-width:420px}#pick{font-weight:650;color:#147186;margin-bottom:4px}i{color:#e96630;font-style:normal}#help{font-size:12px;text-align:right}
+@media(max-width:850px){nav{top:110px;left:3%;text-align:left}button{padding:6px;font-size:12px}#help{display:none}aside{bottom:110px}header{top:16px}footer{bottom:14px}#note{font-size:12px}}
+</style>
+<header><small>OSPREY <i> / </i> A06 &nbsp; • &nbsp; CAD REVIEW</small><h1 id="title"></h1><div id="note"></div></header>
+<nav id="views"></nav>
+<aside><div id="release" hidden style="pointer-events:auto;background:#ffffffdd;border-radius:9px;padding:10px;margin-bottom:6px"><label for="move">Pod separation &nbsp; <b id="dist"></b></label><br><input style="width:220px;accent-color:#146989" type="range" id="move" min="0" max="420" value="320"></div><div id="pick"></div><span id="info"></span></aside>
+<footer><div id="modes"></div><span id="help">Drag to orbit &nbsp;·&nbsp; Shift-drag to pan &nbsp;·&nbsp; Scroll to zoom<br>Click a component to identify it</span></footer>
+<script>LIB_HERE</script><script>
+const T=THREE,V=T.Vector3,$=id=>document.getElementById(id),scene=new T.Scene(),camera=new T.OrthographicCamera(-1,1,1,-1,1,20000),renderer=new T.WebGLRenderer({alpha:true,antialias:true}),objs=[];
+renderer.setPixelRatio(Math.min(2,devicePixelRatio));document.body.append(renderer.domElement);
+const canvas=renderer.domElement;
+for(let [n,c,g,v,f] of DATA_HERE){
+ let geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(v.flat(),3));geo.setIndex(f.flat());geo.computeVertexNormals();
+ let o=new T.Mesh(geo,new T.MeshStandardMaterial({color:'#'+c,roughness:.63,side:T.DoubleSide}));o.name=n;o.group=g;scene.add(o);objs.push(o)
+}
+scene.add(new T.HemisphereLight(0xf4faff,0xb7cfe7,.56));
+for(let [p,i] of [[[-4,-3,6],.62],[[3,4,3],.19]]){let l=new T.DirectionalLight(0xfff7ef,i);l.position.set(...p);scene.add(l)}
+let a,e,zoom,offset,mode=0,view=0,center;
+const angles=[["Orbit",-2.30,.41],['Top',-Math.PI/2,1.570795],['Front',Math.PI,.001],['Side',-Math.PI/2,0],['Belly',-2.33,-.48]],
+modes=[['Aircraft','Wing lowered 60 mm • 1,800 mm span • H-tail','A06   /   Wing centre section forms the bay roof'],['Wing root','The pod opens at the seam below the wing.','Upper shell and both roots form one solid'],['Wingtip','The outer 126 mm curves upward and tapers inward.','Starboard tip • 40 mm rise at the reference line'],['Pod released','Slide the pod down to expose the equipment.','Illustrative separation • ground service only'],['Open bay','The electronics leave with the lower pod.','Seven internal equipment envelopes • tilt camera below'],['Skeleton','Both spars stay with the wing.','Flight controller lowered 15 mm for clearance'],['Roof underside','View into the wing centre section from below.','Carbon spars cross the open cavity']];
+function isPod(o){return ['shell','moving','bay','cover'].includes(o.group)}
+$('move').oninput=()=>{for(let o of objs)if(isPod(o))o.position.z=-Number($('move').value);$('dist').textContent=$('move').value+' mm';draw()};
+function btn(where,label,fn){let b=document.createElement('button');b.textContent=label;b.onclick=fn;$(where).append(b)}
+angles.forEach(([label],i)=>btn('views',label,()=>{view=i;reset()}));
+modes.forEach(([label],i)=>btn('modes',label,()=>{mode=i;view=0;reset()}));
+function reset(){
+ [,a,e]=angles[view];zoom=1;offset=new V();$('pick').textContent='';
+ $('release').hidden=mode!==3;$('dist').textContent=$('move').value+' mm';
+ if(view==0){if(mode==6){a=-1.97;e=-.94}if(mode==3){a=-1.99;e=.39}if(mode==1){a=-2.15;e=.42}if(mode==2){a=-2.90;e=.43}if(mode==4){a=-1.84;e=.86}}
+ for(let o of objs){
+ let g=o.group,pod=isPod(o);
+ o.visible=mode===6?['roof','spar'].includes(g):mode===4?pod:mode===5?!['shell','skin','roof'].includes(g):g!=='spar';
+ if(mode==2)o.visible=o.name.startsWith("Starboard_")&&g==="skin"&&!o.name.includes("Root");
+ o.position.z=mode==3&&pod?-Number($('move').value):0;
+ }
+ $('title').textContent=modes[mode][0];$('note').textContent=modes[mode][1];$('info').textContent=modes[mode][2];
+ for(let [k,n] of [['views',view],['modes',mode]])Array.from($(k).children).forEach((b,i)=>b.className=i==n?'on':'');
+ let range=new T.Box3();for(let o of objs)if(o.visible)range.expandByObject(o,true);
+ center=range.getCenter(new V());if(mode==1||mode==6)center.set(-22,0,-88);if(mode==2)center.set(112,795,20);
+ draw(true)
+}
+let span;
+function draw(fit=false){
+ let dir=new V(Math.cos(a)*Math.cos(e),Math.sin(a)*Math.cos(e),Math.sin(e)),at=center.clone().add(offset);
+ camera.position.copy(at).addScaledVector(dir,5200);camera.up.set(0,0,1);camera.lookAt(at);camera.updateMatrixWorld();
+ let ratio=innerWidth/innerHeight;
+ if(fit){
+ let box=new T.Box3();
+ for(let o of objs)if(o.visible){let p=o.geometry.attributes.position,w=new V();for(let i=0;i<p.count;i+=2)box.expandByPoint(w.fromBufferAttribute(p,i).add(o.position).applyMatrix4(camera.matrixWorldInverse))}
+ let sz=box.getSize(new V()),mid=box.getCenter(new V());mid.z=0;
+ if(mode===1||mode===6)sz.set(1130,710,0);else if(mode===2)sz.set(530,290,0);else {offset.copy(mid.applyQuaternion(camera.quaternion));camera.position.add(offset)}
+ span=Math.max(sz.x*1.13,sz.y*ratio*(innerWidth<850?1.95:1.38));
+ }
+ let w=span/zoom;Object.assign(camera,{left:-w/2,right:w/2,top:w/2/ratio,bottom:-w/2/ratio});camera.updateProjectionMatrix();renderer.render(scene,camera)
+}
+let p,dist;
+canvas.onpointerdown=t=>{p=[t.x,t.y];dist=0;canvas.setPointerCapture(t.pointerId)};
+canvas.onpointermove=t=>{if(!p)return;let dx=t.x-p[0],dy=t.y-p[1];dist+=Math.hypot(dx,dy);p=[t.x,t.y];if(t.shiftKey||t.buttons==2)offset.add(new V(-dx,dy,0).multiplyScalar(span/zoom/innerWidth).applyQuaternion(camera.quaternion));else{a-=dx*.006;e=T.MathUtils.clamp(e+dy*.006,-1.57079,1.57079)}draw()};
+canvas.onpointerup=t=>{p=null;if(dist>4)return;let ray=new T.Raycaster();ray.setFromCamera({x:t.x/innerWidth*2-1,y:1-t.y/innerHeight*2},camera);let o=ray.intersectObjects(objs.filter(o=>o.visible))[0]?.object;$('pick').textContent=o?o.name.replaceAll('_',' '):''};
+canvas.oncontextmenu=t=>t.preventDefault();canvas.onpointercancel=()=>p=null;
+canvas.onwheel=t=>{zoom=T.MathUtils.clamp(zoom*Math.exp(-.001*t.deltaY),.32,12);draw()};
+onresize=()=>{renderer.setSize(innerWidth,innerHeight);reset()};onresize()
+</script>

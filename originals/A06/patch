@@ -1,0 +1,43 @@
+from pathlib import Path
+p=Path('model.py');s=p.read_text()
+s=s.replace('meshes=[];parts={}',"""air=cq.Assembly(name='Flight_Module')
+pod=cq.Assembly(name='Open_Top_Pod')
+drop=60
+seam=-84
+spar_specs=[(74,7),(156,4)]
+meshes=[];parts={}""").replace(' assert s.isValid()',""" lower=group in ('shell','bay','moving','cover')
+ if not lower and group not in ('skin','roof'):s=s.translate((0,0,-drop))
+ assert s.isValid()""").replace(' A.add(s,name',' (pod if lower else air).add(s,name')
+s=s[:s.index("add('Detachable_Pod'")]+"""bottom=shell.intersect(block((0,0,seam-200),(1200,420,400)))
+add('Open_Avionics_Tub',bottom,'b2c9d7','shell')
+crown=outer.intersect(block((0,0,seam+200),(1200,420,400)))
+def bores(w):
+ for x,r in spar_specs:
+  w=w.cut(cq.Solid.makeCylinder(r+0.3,1551,(x,-775.5,4-drop),(0,1,0)))
+ return w
+roots=[]
+"""+s[s.index('def section'):]
+s=s.replace('b/290','b/310').replace('z+=k*(-55*(1-x)**3-59*x**4+ (12 if sign>0 else -54)*sin(pi*x))','z+=k*(-6*(1-x)**3-7*x**4+ (5 if sign>0 else -9)*sin(pi*x))-drop')
+s=s[:s.index('  if j==0:')]+"""  if j==0:
+   roots.append(w)
+  else:
+   if j==1:w=bores(w)
+   add(side+['','Wing','Wing_Accent','Curved_Tip'][j],w,[white,white,hot,dark][j],'skin')
+print('Fusing roots into upper shell',flush=True)
+roof=bores(crown.fuse(*roots).cut(inner))
+print('roof',len(roof.Solids()),roof.BoundingBox().zmin,roof.isValid(),flush=True)
+assert len(roof.Solids())==1 and roof.BoundingBox().zmin>=seam-.01
+add('Wing_Centre_Bay_Roof',roof,white,'roof')
+"""+s[s.index('for n,gm,xyz'):]
+s=s.replace('for x,r in [(74,7),(156,4)]:','for x,r in spar_specs:').replace("A.export(","A.add(air);A.add(pod)\nA.export(")
+s=s[:s.index('for n,*_ in devices')]+'''spars=[parts[n] for n in ['Main_Carbon_Spar','Secondary_Carbon_Spar']]
+assert check.isValid()
+for n,*_ in devices[:7]:
+ component=parts[n]
+ out=component.cut(inner).Volume()
+ clear=min(component.distance(k) for k in spars)
+ print(n,'outside mm3',out,'spar gap mm',clear,flush=True)
+ assert out<.001 and clear>0
+print('OK')
+'''
+p.write_text(s)

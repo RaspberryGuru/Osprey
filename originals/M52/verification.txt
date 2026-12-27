@@ -1,0 +1,46 @@
+CPU, simulated services and offline CUDA compilation only. No complete GPU results.
+
+nv.log
+sm_89 NVRTC compilation passed 53544 bytes
+sm_90 NVRTC compilation passed 59400 bytes
+sm_120 NVRTC compilation passed 291176 bytes
+
+transfer.log
+PASS • 2 6 24 12 parent/child stencils
+PASS • 2 6 12 6 parent/child stencils
+PASS • 3 6 24 12 parent/child stencils
+PASS • 3 6 12 6 parent/child stencils
+PASS • 2 3 24 12 parent/child stencils
+PASS • 2 3 12 6 parent/child stencils
+PASS • 2 3 6 3 parent/child stencils
+
+qa.log
+Two-level FP64 free-stream test passed.
+PASS: coupled restart, checksum fallback and force symmetry
+PASS: nonuniform perturbation reached outer grid
+PASS: missing case, alternating load and domain gates
+PASS: simulated Colab stages, cutoff, verified reuse, ZIP, ledger, release and read-only review
+
+notebook.log
+air2 • 6.27 GB GPU incl. margin • 1.999 GB per snapshot • 13011960 active cells
+air3 • 9.82 GB GPU incl. margin • 3.71 GB per snapshot • 24265280 active cells
+fine • 15.04 GB GPU incl. margin • 3.332 GB per snapshot • 21613952 active cells
+control • 15.04 GB GPU incl. margin • 3.332 GB per snapshot • 21613952 active cells
+Two-level FP64 free-stream test passed.
+CPU preflight passed.
+
+bundle.log
+44,000 FP64 samples • 22.727 µs • 2.00 GB per snapshot
+44,000 FP64 samples • 22.727 µs • 3.71 GB per snapshot
+88,000 FP64 samples • 11.364 µs • 3.33 GB per snapshot
+88,000 FP64 samples • 11.364 µs • 3.33 GB per snapshot
+PASS: exact test-mode cells with simulated GPU and Drive, four real meshes and 264000 synthetic rows.
+
+v2 update • Local checks repeated on the revised notebook
+PASS • settings, mount, manifest, GPU failure, read-only diagnosis, manual interrupt, log failure, flush failure, optional release and budget cutoff
+PASS: coupled restart, checksum fallback and force symmetry
+PASS: nonuniform perturbation reached outer grid
+PASS: missing case, alternating load and domain gates
+PASS: simulated Colab stages, cutoff, verified reuse, ZIP, ledger, release and read-only review
+CPU preflight passed.
+PASS: exact test-mode cells with simulated GPU and Drive, four real meshes and 264000 synthetic rows.

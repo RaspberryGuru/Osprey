@@ -1,0 +1,23 @@
+A07 startup and mass-weighted force residuals [2.43744580e-10 1.38129508e-10 2.02948769e-13]
+6 mm: fraction of open vertical paths in outer wing sample 0.052554744525547446
+3 mm: fraction of open vertical paths in outer wing sample 0.013760350706283488
+6_base_0_1_8_600_rest_10T flux residual 2.348121697082206e-13
+6_base_0_1_8_600_10T flux residual 7.613631947123167e-13
+6_smoothseal_0_1_8_600_10T flux residual 4.934386232946508e-13
+3_base_0_1_8_600_10T flux residual 2.9656832545299494e-13
+6_base_0_1_8_600_30T flux residual 4.944100684411978e-13
+6_seal_0_1_8_600_rest_10T flux residual 5.530159663535983e-13
+C0 last 50-iteration CL and CD [0.77411845 0.04398008]
+Wall0 last 50-iteration CL and CD [0.77381356 0.043984  ]
+Wall1 last 50-iteration CL and CD [0.791912   0.03733672]
+Wall2 last 50-iteration CL and CD [0.79110328 0.03877555]
+Wall3 last 50-iteration CL and CD [0.77102768 0.04251259]
+Order last 50-iteration CL and CD [0.82257775 0.02111873]
+Numerical reproduction checks passed. No flight validation implied.
+LE circle fit, y and R in mm 320 3.689159529755997
+LE circle fit, y and R in mm 545 3.4149809296924287
+LE circle fit, y and R in mm 600 3.3479492728543816
+LE circle fit, y and R in mm 740 3.1773051382357633
+Matched design, dx, CL, CD 6 0.2322282380565918 0.1287548198669011
+Matched design, dx, CL, CD 3 0.3383282763690079 0.11134467684791542
+Matched design, dx, CL, CD 1.5 0.7268465340553384 0.11185055792864591

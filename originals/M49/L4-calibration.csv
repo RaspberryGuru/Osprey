@@ -1,0 +1,3 @@
+case,angle_deg,log_drag_N,log_lift_N,log_Cm_z0,log_original_stable,OpenFOAM_drag_N,OpenFOAM_lift_N,OpenFOAM_Cm,drag_error_pct,lift_error_pct,estimated_Cm_z_minus52mm,Cm_error,limit_drag_pct,limit_lift_pct,limit_Cm,outer_wing_max_cells_503_to_775mm
+A07,8.0,18.893,14.488,-0.1622,False,9.655152368417145,38.175939112843665,0.0027317286814999998,95.68,-62.05,-0.08211,-0.08485,25,20,0.06,3
+C2,7.9814436372501385,17.378,10.053,-0.1285,False,9.664397360635656,38.142604316995005,0.00160568395794,79.81,-73.64,-0.05263,-0.05424,25,20,0.06,3

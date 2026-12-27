@@ -1,0 +1,15 @@
+Local checks only. No live GPU run.
+PASS baseline smoke and 75 steps batched vs individual
+PASS half_dt smoke and 75 steps batched vs individual
+PASS double smoke and 75 steps batched vs individual
+PASS grid6 smoke and 75 steps batched vs individual
+PASS • random histories, partial blocks, FP32/64 snapshots, fallback, identical resumed output.
+PASS • simulated stages and device switch, ledger carryover, cutoff, ZIP, reuse, release, read-only review.
+PASS • self-contained paired notebook, simulated Colab, 95,457 force rows, final ledger and output bundle.
+NVRTC 12.9, first FP32 then FP64
+sm_89 NVRTC compilation passed 57576 bytes
+sm_90 NVRTC compilation passed 59640 bytes
+sm_120 NVRTC compilation passed 76432 bytes
+sm_89 NVRTC compilation passed 63912 bytes
+sm_90 NVRTC compilation passed 66960 bytes
+sm_120 NVRTC compilation passed 213728 bytes

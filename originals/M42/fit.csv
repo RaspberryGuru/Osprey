@@ -1,0 +1,15 @@
+A04_box,inside_ideal_loft,uniform_box_expansion_mm
+Main_Battery_6S,True,27.08
+DC_DC_Power_Converter,True,51.07
+Emergency_Battery,True,14.86
+ELRS_Receiver,True,24.27
+Raspberry_Pi_5,True,16.56
+Matek_H743_WLITE_Flight_Controller,True,23.36
+KU5P_FPGA_Board,True,25.0
+Port_Lid_Catch_8,False,0
+Port_Lid_Catch_350,False,0
+Port_Lid_Catch_656,False,0
+Starboard_Lid_Catch_8,False,0
+Starboard_Lid_Catch_350,False,0
+Starboard_Lid_Catch_656,False,0
+Top_Access_Lid,False,0

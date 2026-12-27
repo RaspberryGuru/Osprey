@@ -1,0 +1,10 @@
+case,avg_layers,low_determinant_cells,concave_cells,low_weight_faces,minimum_weight,failed_geometry_checks,bounded_k_events,bounded_omega_events
+native6,3.41,2,20455,0,0.0522439443,2,106,0
+native8,3.74,3,36236,2,0.0380249472,3,142,141
+native10,4.09,3,51988,1,0.0448802691,3,141,140
+adapt6,3.31,4,34281,0,0.050889923,2,106,0
+voxel6,3.42,5,21834,0,0.0501871265,2,106,0
+far6,3.41,2,20455,0,0.0522439443,2,119,3
+wide6,3.48,3,21565,0,0.050897406,2,146,145
+order6,3.41,2,20455,0,0.0522439443,2,104,0
+order8,3.74,3,36236,2,0.0380249472,3,160,160
