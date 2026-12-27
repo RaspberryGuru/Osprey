@@ -1,0 +1,4 @@
+grid,half_cells,wall_faces,mean_layers,weak_cells,concave_cells,low_weight_faces,mean_yplus,max_yplus
+N6,338522,33460,2.33,1,30591,0,22.1812214,236.492028
+N8,864685,77987,2.89,3,57717,0,16.3301467,138.24773
+N10,1483511,117237,3.10,3,81382,0,12.9944852,112.686485

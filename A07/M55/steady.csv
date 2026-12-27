@@ -1,0 +1,16 @@
+case,grid,alpha_deg,wing_inc_delta_deg,camber_delta_pct,tail_inc_delta_deg,scheme,lift_N,drag_N,Cm,suction_lift_N,positive_lift_N,window_pass
+baseline,N6,0,0,0,0,upwind,5.39314,6.10822,0.01824,5.1523,0.2404,true
+baseline,N6,1,0,0,0,upwind,9.50288,6.13221,0.0224,8.8632,0.6445,true
+baseline,N6,2,0,0,0,upwind,13.60250,6.22599,0.02587,12.5482,1.0660,true
+baseline,N6,8,0,0,0,upwind,37.49956,8.51039,0.02682,31.1728,6.3752,true
+baseline,N8,8,0,0,0,upwind,36.66085,7.73449,0.04301,30.7238,5.9916,true
+baseline,N10,8,0,0,0,upwind,37.56857,7.47095,-0.00043,31.4784,6.1290,true
+baseline,N6,8,0,0,0,limitedLinearV,37.23919,6.36317,0.04040,31.4384,5.8058,true
+baseline,N8,8,0,0,0,limitedLinearV,36.14515,5.79865,0.06081,30.9202,5.3699,false
+incidence,N6,2,6,0,0,upwind,31.38975,7.71888,0.10239,26.7948,4.6339,true
+cambered,N6,2,4.5,2,0,upwind,30.94664,7.49331,0.06353,26.4660,4.5153,true
+balance,N6,2,7.5,0,3,upwind,36.67647,8.44450,0.05339,30.4744,6.2458,true
+flat,N6,2,7.5,0,5.35,upwind,37.66667,8.55131,-0.00467,31.3084,6.4034,true
+curve,N6,2,5.99,2.5,3.42,upwind,37.47663,8.23649,-0.00045,30.9262,6.5911,true
+curve,N8,2,5.99,2.5,3.42,upwind,36.29111,7.33412,0.02291,30.1936,6.1436,true
+curve,N10,2,5.99,2.5,3.42,upwind,36.9433,7.0087,-0.0110,30.7770,6.2413,true

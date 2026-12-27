@@ -1,0 +1,17 @@
+case,region,upward_facing_N,other_N,net_pressure_lift_N
+native10,whole,32.22258,3.07647,35.29905
+native10,nose_x_lt_minus480,-0.01058,0.09225,0.08167
+native10,central_absY_lt95_x_lt480,4.53064,1.09742,5.62806
+native10,outer_absY_gt520,9.15857,1.11190,10.27047
+native10,tips_absY_ge774,2.33929,0.08352,2.42281
+native10,aft_x480_to730,0.82116,-1.30184,-0.48068
+native10,tail_x_ge730,1.56667,-0.30473,1.26195
+native10,elevator_x_gt840_absY_lt290,0.09703,-0.14124,-0.04422
+adapt6,whole,32.60875,3.71268,36.32143
+adapt6,nose_x_lt_minus480,-0.03451,0.07891,0.04440
+adapt6,central_absY_lt95_x_lt480,4.62533,0.84445,5.46978
+adapt6,outer_absY_gt520,9.33662,1.40875,10.74536
+adapt6,tips_absY_ge774,2.43471,0.14705,2.58176
+adapt6,aft_x480_to730,0.63798,-0.94487,-0.30689
+adapt6,tail_x_ge730,1.34328,-0.49102,0.85226
+adapt6,elevator_x_gt840_absY_lt290,0.09122,-0.22969,-0.13847

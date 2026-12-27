@@ -1,0 +1,5 @@
+case,mesh,scheme,dt_ms,steps,lift_N,drag_N,Cm,peak_Co,even_minus_odd_lift_N,window_pass
+old,M54-native6,upwind,2,500,34.49956494,9.16334785,0.03622128,51.56842,0.17496694,true
+half,M54-native6,upwind,1,1000,34.59636231,9.22091401,0.03835612,25.76530,0.00638845,true
+quarter,M54-native6,upwind,0.5,2000,34.60913977,9.32209680,0.04097967,12.87899,0.00017329,true
+flow6,M55-native6,limitedLinearV,1,1000,37.16145233,6.36853769,0.02438518,53.18233,-0.00192299,true
