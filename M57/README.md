@@ -2,6 +2,12 @@
 
 Open **Osprey-Vela-GPU.ipynb** in hosted Colab. The code cells embed the Python modules in this directory. No project checkout is needed. Choose a GPU, set the session rate and Run all. Do not run two copies against the same output folder.
 
+## Reading Cell 4
+
+Leave DISPLAY_MODE on live for a single panel. During the solve the panel checks the latest complete force samples approximately every 1.5 seconds. Buffered output and fast solves can cause jumps. The traces show up to 40 recent iterations, each on its own vertical scale. Dashed lines represent the OpenFOAM reference means. Only completed 160-step traces are scored, with final means from iterations 141–160. When a case is on hold, the table names the metrics that missed tolerance. An OK case can still be part of an overall HOLD if the cross-case comparisons fail. Open the solver notices for more detail.
+
+The upper bar counts saved or restored cases, not elapsed time. The estimate uses the median of completed timings on each remaining grid after observations for both grids are available. It excludes remaining setup and report overhead, and can overestimate on resume if later cases are cached. Setup and probe activity are reported separately. The source generation describes an existing selection. No new generations run. Text mode retains scrollable output with a roughly 20-second heartbeat. The ZIP always keeps the detailed completed solver logs.
+
 ## What it uses
 
 The default input is `MyDrive/Osprey/M56-v1/flight`. The loader examines completed rounds in reverse order, choosing the highest N8 matched-lift drag gain with all 14 required M5.6 case records. This is a comparison candidate, regardless of its eligibility as a parent. A partial round is not used. Case IDs are recomputed from the geometry, angle, elevator, grid and protocol, and checked against the archived metadata. A case report ZIP works too. Auto mode can use the A07 and 721feb0 reference triplets from the user's Generation 1 logs if the source is unavailable. These are rounded to the printed precision. The manifest records which source was used. A malformed archive raises an error.

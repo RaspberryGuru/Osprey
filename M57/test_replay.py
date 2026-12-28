@@ -52,6 +52,47 @@ def test(root):
         for f in flight.rglob('*.json'):z.write(f,'report/'+str(f.relative_to(flight)))
     ns['M56_PATH']=str(p)
     assert ns['make_plan'](ns['select']()[0])==plan
+    # The active process overwrites its log at iteration 81. Use only
+    # complete force triples and retain the verified first block on restart.
+    def sample(i):
+        return (f'Time = {i}\n\nforceCoeffs loads execute:\n'
+                ' Cd : 0.1 (pressure: 0.09 viscous: 0.01)\n'
+                ' Cl : 0.8 (pressure: 0.7 viscous: 0.1)\n'
+                ' CmPitch : -0.001 (pressure: -0.001 viscous: 0)\n')
+    trace=ns['progress_trace']
+    assert len(trace(sample(1)+sample(2)[:-2],0))==1
+    assert not trace(sample(81),0)
+    assert np.allclose(trace(sample(81),80)[0],[81,4.778676,38.229408,-.001])
+    output=[]
+    completed=[]
+    ui=ns['LiveProgress'](plan,'M5.6 round 2 · /offline',completed,'Offline fixture')
+    ui.rich=True
+    ui.output=output.append
+    ui.begin(plan[0])
+    p=root/'live.log'
+    p.write_text(''.join(sample(j) for j in range(1,81)))
+    ui.tick(p,0)
+    p.write_text('Time = 81\n')
+    ui.tick(p,80)
+    assert len(ui.samples)==80
+    p.write_text(sample(81)+'Time = 82\n')
+    ui.tick(p,80)
+    assert '81 / 160' in output[-1] and 'provisional' in output[-1]
+    completed.append(rows[0])
+    ui.finish_case(rows[0],False)
+    assert '1 / 14' in output[-1] and '160 / 160' in output[-1]
+    ui.begin(plan[1])
+    assert '0 / 160' in output[-1]
+    completed.append(rows[1])
+    ui.finish_case(rows[1],True)
+    assert 'Restored' in output[-1] and 'ETA pending' in output[-1]
+    completed.append(rows[2])
+    ui.begin(plan[3])
+    assert 'About ' in output[-1]
+    completed.extend(rows[3:])
+    ui.final=ns['summarize'](completed)
+    ui.show('Complete')
+    assert '14 / 14' in output[-1] and 'Projected' in output[-1]
     tests=ns['compare'](rows)
     assert len(tests)==10 and all(i['ok'] for i in tests)
     assert 'PRELIMINARY' in ns['summarize'](rows[:4])['status']
@@ -66,6 +107,6 @@ def test(root):
     try:ns['assess'](case,history,'')
     except RuntimeError:pass
     else:raise AssertionError('Missing diagnostics accepted')
-    print('Passed · flight folder, nested ZIP, meshes, 14 cases, math, HOLD and ZIP checks')
+    print('Passed · flight folder, nested ZIP, meshes, 14 cases, live display and restart, math, HOLD and ZIP checks')
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as d:test(Path(d))

@@ -8,18 +8,23 @@ def single(command,env,folder,case):
     logs=[]
     with tempfile.TemporaryDirectory(dir=WORK) as tmp:
         d=Path(tmp)/'mesh'
+        notice('Preparing mesh and initial conditions')
         prepare(d,case,80)
         for n in (80,160):
             if n==160:
                 ctl=d/'system/controlDict'
                 ctl.write_text(ctl.read_text().replace('endTime 80;', 'endTime 160;'))
                 (d/'postProcessing').rename(d/'first-block')
+            notice('Starting iterations 1–80' if n==80 else 'Restarting from iteration 80 for the final block')
             tick=time.monotonic()
-            txt=run_solver(command,env,d,log,key[:7]+' to '+str(n))
+            txt=run_solver(command,env,d,log,key[:7]+' to '+str(n),offset=n-80)
             elapsed+=time.monotonic()-tick
             logs.append(txt)
             fp64(d,n)
             histories.append(readloads(d,80,n-80))
+            if _panel:
+                _panel.samples=np.concatenate(histories).tolist()
+                _panel.show('First block verified' if n==80 else 'Checking convergence and saving case')
         txt='\n'.join(logs)
         history=np.concatenate(histories)
         result=assess(case,history,txt)
@@ -49,7 +54,7 @@ def resume_row(folder,case):
                         check(txt.count('(cuda backend)')>=2,'Cached backend mismatch')
                         return dict(**assess(case,hist,txt),wall_s=float(data['wall_s']),solver_s=float(data['solver_s']))
         except (KeyError,RuntimeError,OSError,ValueError,zipfile.BadZipFile):
-            print('Unreadable checkpoint. Replaying',case['id'][:7])
+            notice('Unreadable checkpoint. Replaying '+case['id'][:7],warn=True)
 def bundle(folder,rows):
     local=WORK/'results.zip'
     with zipfile.ZipFile(local,'w',zipfile.ZIP_DEFLATED) as z:
@@ -66,15 +71,25 @@ def bundle(folder,rows):
                 if f.is_file():z.write(f,'diagnostics/'+f.name)
     final=folder/'Osprey-Vela-report.zip'
     save(final,local.read_bytes())
-    print('Report',final,flush=True)
+    return final
 
 def benchmark(plan,source):
+    global _panel
     rows=[]
+    selected=plan[:4] if TEST_SIZE=='four cases' else plan
+    _panel=LiveProgress(selected,source,rows,name)
+    try:
+        return run_cases(plan,selected,source,rows,_panel)
+    finally:
+        _panel=None
+
+def run_cases(plan,selected,source,rows,ui):
     first=plan[0]
     folder=ROOT/('setup-'+sha([name,driver,arch,plan])[:10])
     folder.mkdir(exist_ok=True)
     status='Interrupted'
     try:
+        ui.show('Preparing the GPU solver')
         cap(BUILD_MINUTES)
         tick=time.monotonic()
         command,env,kind,buildhash=get_engine(first)
@@ -86,22 +101,19 @@ def benchmark(plan,source):
         write(folder/'manifest.json',dict(**signature,reference=source,setup_seconds=setup_s,test=TEST_SIZE,
             budget=dict(session_cu=SESSION_CU_LIMIT,cu_h=CU_PER_HOUR,minutes=BENCHMARK_MINUTES)))
         cap(BENCHMARK_MINUTES)
-        selected=plan[:4] if TEST_SIZE=='four cases' else plan
-        print('Checkpoints',folder)
+        if not ui.rich:print('Checkpoints',folder)
         status='Complete'
         for i,case in enumerate(selected,1):
             remaining()
-            print(f"{i}/{len(selected)}  {case['id'][:7]}  {case['geometry']}  N{case['n']}  α {case['alpha']}°  δ {case['e']}° · {clock_text()}",flush=True)
+            ui.begin(case)
             result=resume_row(folder,case)
-            if result: print('Restored completed GPU case')
-            else:result=single(command,env,folder,case)
+            restored=result is not None
+            if not restored:result=single(command,env,folder,case)
             rows.append(result)
-            d,l,m=result['mean']
-            err=result['delta_pct_pct_Cm']
-            print(f"  D {d:.5f} N · L {l:.5f} N · Cm {m:+.6f} · {result['wall_s']:.1f} s\n  ΔD {err[0]:+.4f}% · ΔL {err[1]:+.4f}% · ΔCm {err[2]:+.6f} ·",
-                  'ok' if result['match'] and result['window'] else 'HOLD',flush=True)
-            if i==1:
+            ui.finish_case(result,restored)
+            if i==1 and not ui.rich:
                 for line in dict.fromkeys(result['notices']):print(' ',line[:185])
+            err=result['delta_pct_pct_Cm']
             report(folder,rows,'In progress')
             if np.any(abs(np.array(err))>[3.,3.,.01]) or result['local']>.001:
                 status='Stopped · major discrepancy. Inspect solver.log'
@@ -112,8 +124,12 @@ def benchmark(plan,source):
         status='Error · '+str(exc)[-1300:]
         raise
     finally:
-        print(clock_text(),'· Runtime stays connected. Disconnect manually to stop billing.')
+        ui.show('Writing the report · '+status)
         info=report(folder,rows,status)
-        show(info)
-        bundle(folder,rows)
+        final=bundle(folder,rows)
+        ui.final=info
+        ui.show(status)
+        if not ui.rich:show(info)
+        print('Report',final)
+        print('Runtime still connected. Disconnect manually to stop charges.')
     return info

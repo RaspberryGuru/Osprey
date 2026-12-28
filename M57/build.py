@@ -14,7 +14,7 @@ print(source)
 print("Candidate",plan[1]['id'][:7],plan[1]['v'])
 print("A07 N6 at 2° · CPU reference [D, L, Cm]",plan[0]['ref'])
 """),
- code("#@title 3 · Load VelaCFD runner and numerical checks\n"+'\n'.join(src(p+'.py') for p in ['runtime','mesh','compare','run'])+'\nprint("Ready for",TEST_SIZE)'),
+ code("#@title 3 · Load VelaCFD runner and numerical checks\n"+'\n'.join(src(p+'.py') for p in ['progress','runtime','mesh','compare','run'])+'\nprint("Ready for",TEST_SIZE)'),
  code("#@title 4 · Prepare CUDA, verify FP64 and run the comparison\nresult = benchmark(plan,source)"),
  nb.v4.new_markdown_cell(src('README.md'))]
 for j,c in enumerate(n.cells):

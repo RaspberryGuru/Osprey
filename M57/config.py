@@ -1,4 +1,5 @@
 #@title 1 · GPU, Drive and spending limits
+DISPLAY_MODE = "live" #@param ["live", "text"]
 TEST_SIZE = "validation" #@param ["validation", "four cases"]
 INPUT_MODE = "auto" #@param ["auto", "require Drive results", "logged references only"]
 M56_PATH = "/content/drive/MyDrive/Osprey/M56-v1/flight" #@param {type:"string"}

@@ -1,3 +1,7 @@
+_panel=None
+def notice(message,warn=False):
+    if _panel is None:print(message,flush=True)
+    else:_panel.show(message,warn=warn)
 class Limit(Exception): pass
 def spent():
     return (time.monotonic()-start)*CU_PER_HOUR*1.2/3600
@@ -22,7 +26,7 @@ def fetch(urls,digest):
     out=WORK/(digest+'.download')
     with out.open('wb') as s:
         for u in urls:
-            print('Fetching',u.rsplit('/',1)[-1],flush=True)
+            notice('Downloading '+u.rsplit('/',1)[-1])
             # A partially transferred chunk is never appended on retry.
             tmp=WORK/'part'
             subprocess.run(['curl','-fsSL','--retry','3','--max-time','240','-o',str(tmp),u],check=True,timeout=remaining())
@@ -32,22 +36,26 @@ def fetch(urls,digest):
     out.replace(target)
     return target
 
-def run_process(cmd,path,env,tag):
+def run_process(cmd,path,env,tag,offset=None):
     remaining()
     with path.open('wb') as log:
         proc=subprocess.Popen(cmd,env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
         try:
             while True:
                 try:
-                    proc.wait(timeout=min(20,remaining()))
+                    refresh=1.5 if offset is not None and _panel and _panel.rich else 20
+                    proc.wait(timeout=min(refresh,remaining()))
                     break
                 except subprocess.TimeoutExpired:
+                    if _panel and offset is not None:
+                        _panel.tick(path,offset)
+                        continue
                     with path.open('rb') as f:
                         f.seek(max(path.stat().st_size-64000,0))
                         tail=f.read().decode(errors='replace')
                     steps=re.findall(r'^Time = (\d+)',tail,re.M)
                     note='step '+steps[-1] if steps else (tail.strip().splitlines() or ['initializing'])[-1][:100]
-                    print(tag,note,'·',clock_text(),flush=True)
+                    notice(tag+' · '+note)
         finally:
             if proc.poll() is None:
                 os.killpg(proc.pid,signal.SIGTERM)
@@ -73,7 +81,7 @@ def release():
     linked=subprocess.run(['ldd',exe],env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT).stdout
     cmd=[exe]
     if 'GLIBC_' in linked or 'GLIBCXX_' in linked:
-        print('Using a private compatibility loader for Vela only')
+        notice('Preparing Vela compatibility libraries')
         unpack(fetch([pkgroot+'g/glibc/libc6_2.41-12+deb13u5_amd64.deb'],'b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf'))
         unpack(fetch([pkgroot+'g/gcc-14/libstdc++6_14.2.0-19_amd64.deb'],'ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0'))
         cmd=[str(lib/'ld-linux-x86-64.so.2'),'--library-path',env['LD_LIBRARY_PATH'],exe]
@@ -91,7 +99,7 @@ def build_native():
         subprocess.run([sys.executable,'-m','pip','install','-q','--target',str(loc),'cmake==3.31.6'],check=True,timeout=remaining())
         cmake=str(loc/'cmake/data/bin/cmake')
     check(shutil.disk_usage(CACHE).free>6*1024**3,'Need at least 6 GiB free for local build.')
-    print('Building FP64 CUDA Vela for sm_'+str(arch)+'. Source compilation can exceed an hour. Re-running in this VM reuses compiled files.',flush=True)
+    notice('Building Vela for sm_'+str(arch)+'. Compiling from source can take over an hour.')
     pack=fetch(['https://codeload.github.com/OmarZaki96/VelaCFD/tar.gz/refs/tags/v0.9.0'],
                'f4418f591d97ea16e2e5da3c5927694b7df93c45158a01c49fb312a47062e26f')
     src=CACHE/'VelaCFD-0.9.0'
@@ -112,8 +120,8 @@ def build_native():
     run_process([cmake,'-S',str(src),'-B',str(folder)]+opts,WORK/'configure.log',os.environ.copy(),'Configure')
     run_process([cmake,'--build',str(folder),'--target','vela_cli','-j','2'],WORK/'compile.log',os.environ.copy(),'Compile')
     return [str(folder/'vela')],os.environ.copy()
-def run_solver(command,env,d,log,label,expected='cuda'):
-    txt=run_process(command+['-case',str(d),'-strict','-notices','all'],log,env,label)
+def run_solver(command,env,d,log,label,expected='cuda',offset=None):
+    txt=run_process(command+['-case',str(d),'-strict','-notices','all'],log,env,label,offset)
     check('VelaCFD 0.9.0' in txt and '('+expected+' backend)' in txt and 'kOmegaSST' in txt and 'simpleFoam' in txt,
           'Solver version, backend or SST mismatch. No CPU fallback is accepted.')
     check(re.search(r'^End\s*$',txt,re.M) is not None,'Incomplete solver output')
@@ -124,18 +132,19 @@ def get_engine(first):
     paths=['source'] if arch<80 or BUILD_MODE=='source' else ['release']+(['source'] if BUILD_MODE=='auto' else [])
     template(6)
     for kind in paths:
-        print('Testing',kind,'on',name,flush=True)
+        notice('Testing the '+kind+' build on '+name)
         try:
             cmd,env=release() if kind=='release' else build_native()
             env.update(OMP_NUM_THREADS='1',CUDA_CACHE_MAXSIZE='1073741824')
             with tempfile.TemporaryDirectory(dir=WORK) as tmp:
                 d=Path(tmp)/'probe'
                 prepare(d,first,2)
+                notice('Running two test iterations to verify CUDA and FP64')
                 run_solver(cmd,env,d,WORK/(kind+'-probe.log'),'2-step GPU probe')
                 fp64(d,2)
                 readloads(d,2)
-            print('CUDA probe passed · 64-bit fields · force trace verified ·',clock_text())
+            notice('CUDA verified · 64-bit fields and force trace confirmed')
             return cmd,env,kind,filehash(Path(cmd[-1]))
         except (RuntimeError,subprocess.CalledProcessError,OSError) as err:
             if kind==paths[-1]: raise
-            print('Release probe failed:',str(err)[-650:],'\nTrying a native CUDA build.',flush=True)
+            notice('Release probe failed. Trying a native CUDA build. '+str(err)[-420:],warn=True)
