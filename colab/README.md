@@ -2,6 +2,12 @@
 
 Open **Osprey-A07.ipynb** in a CPU runtime. The notebook downloads the required inputs from a pinned GitHub commit and checks the SHA-256 digest of each combined archive. Allow Google Drive access for restart support. The default study is **next_grid**. Choose **cruise** to reproduce just the small case.
 
+## Startup fix for the v1912 IOstream error
+
+If an earlier copy stopped with `error in IOstream "sha1"` immediately after `Starting time loop`, open the current notebook and run all four steps. Keep the same Google Drive account and study. A failure before iteration 1 writes no field checkpoint. Previously completed checkpoints remain compatible. Paused and failed jobs now export a separate `-incomplete.zip`.
+
+The version banner and checkMesh alone cannot confirm that forceCoeffs works. The startup error reproduced on Debian 1912.200626-3+b1 with the N6 case. Step 2 now downloads Debian 1912.200626-1+b1 for Linux amd64 from the Debian package pool, verifies both SHA-256 digests and unpacks the solver and libraries in the runtime. Step 3 selects the exact executable and serial libraries for each child process, even with another installation on PATH. Force and moment recording stay enabled. No system package replacement or runtime deletion is required.
+
 ## Provenance
 
 The input archives contain selected OpenFOAM v1912 files. The numeric suffix after .gz orders the parts, starting at 00. Concatenate in numeric order before opening outside the notebook. Each archive includes the initial fields, solver dictionaries and binary mesh needed for a serial run. No CAD installation or remeshing is required.
