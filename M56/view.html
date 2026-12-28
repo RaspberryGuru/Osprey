@@ -1,0 +1,39 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Osprey | Geometry</title>
+<style>body{margin:0;background:#0b1c27;color:#d7edf5;font:15px system-ui}main{position:absolute;top:20px;left:4vw;right:4vw;pointer-events:none}select,button{pointer-events:auto;background:#173846;color:#d7edf5;padding:9px;border:1px solid #337481;border-radius:5px}h4{color:#68e3c3;letter-spacing:3px}footer{position:absolute;bottom:18px;left:4vw;pointer-events:none}canvas{touch-action:none}</style>
+<main><h4>OSPREY / M5.6 &nbsp; · &nbsp; <span id=mode></span></h4><select id=choice></select>
+<button id=scaleBtn>Actual shape</button> <button id=homeBtn>Reset view</button>
+<p id=info></p></main>
+<footer>Drag to orbit · Scroll to zoom · Mint shows changed regions<br>CFD surface only · Distances in mm · 14 m/s at 2°</footer>
+<script>/*LIB*/</script>
+<script>
+let m=/*DATA*/;
+const read=(s,T=Float32Array)=>new T(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer);
+let scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(34,1,.01,30),renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setClearColor(0x0b1c27);renderer.setPixelRatio(Math.min(2,devicePixelRatio));document.body.appendChild(renderer.domElement);
+let base=read(m.pts),idx=read(m.idx,Uint32Array),axes=m.axes.map(([i,x])=>[read(i,Uint32Array),read(x)]);
+let geometry=new THREE.BufferGeometry();geometry.setIndex(new THREE.BufferAttribute(idx,1));
+let mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.75,side:THREE.DoubleSide});
+for(let y of [-1,1]){let body=new THREE.Mesh(geometry,mat);body.scale.y=y;scene.add(body)}
+scene.add(new THREE.HemisphereLight(0xdff6ff,0x668090,1.05));
+let sun=new THREE.DirectionalLight(0xffffff,1.15);sun.position.set(-2,3,5);scene.add(sun);
+let az=-2.25,el=.8,r=3.35,scale=1;
+function draw(){cam.up.set(0,0,1);cam.position.set(.1+r*Math.cos(az)*Math.cos(el),r*Math.sin(az)*Math.cos(el),r*Math.sin(el));cam.lookAt(.1,0,0);renderer.render(scene,cam)}
+function renderShape(){
+let [id,v,D,L]=m.samples[choice.selectedIndex],pos=base.slice(),color=new Float32Array(pos.length);
+axes.forEach(([ii,dd],j)=>ii.forEach((i,k)=>{for(let a=0;a<3;a++)pos[3*i+a]+=scale*v[j]*dd[3*k+a]}));
+let mx=0;
+for(let i=0;i<pos.length;i+=3){let d=1000*Math.hypot(pos[i]-base[i],pos[i+1]-base[i+1],pos[i+2]-base[i+2])/scale;mx=Math.max(mx,d);let f=Math.min(1,d/.5);color.set([.48-.46*f,.59+.23*f,.67-.22*f],i)}
+geometry.setAttribute('position',new THREE.BufferAttribute(pos,3));geometry.setAttribute('color',new THREE.BufferAttribute(color,3));geometry.computeVertexNormals();geometry.computeBoundingSphere();
+info.textContent='D '+D.toFixed(4)+' N  ·  L '+L.toFixed(4)+' N  ·  peak displacement '+mx.toFixed(2)+' mm';draw()}
+mode.textContent=m.name=='box'?'BOX TEST':'A07 SCREENING';
+m.samples.forEach(([id,v,D],i)=>{choice.add(new Option((v.every(a=>!a)?'Baseline • ':'')+id+'  /  '+D.toFixed(4)+' N',i));if(id==m.choice)choice.selectedIndex=i});
+choice.onchange=renderShape;scaleBtn.onclick=()=>{scale=scale==1?5:1;scaleBtn.textContent=scale==1?'Actual shape':'5× displacement';renderShape()};
+homeBtn.onclick=()=>{az=-2.25;el=.8;r=3.35;draw()};
+let canvas=renderer.domElement;
+canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
+canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){az-=e.movementX*.008;el=Math.max(-1.56,Math.min(1.56,el+e.movementY*.008));draw()}};
+canvas.onwheel=e=>{e.preventDefault();r=Math.max(.32,Math.min(9,r*Math.exp(e.deltaY*.001)));draw()};
+onresize=()=>{renderer.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();draw()};
+renderShape();onresize();
+</script>
