@@ -1,0 +1,124 @@
+namespace bridge
+
+@export("pt_dot")
+pub fn pt_dot(a: [f32], b: [f32]) -> f32 {
+    let v = 0.0f32
+    let c = 0.0f32
+    for block in 0..((a.len()+31)/32) {
+        let end = block*32+32
+        if end > a.len() { end = a.len() }
+        let s = 0.0f32
+        for k in (block*32)..end { s = s+a[k]*b[k] }
+        let y = s-c
+        let t = v+y
+        c = (t-v)-y
+        v = t
+    }
+    v
+}
+
+@export("pt_apply")
+pub fn pt_apply(off: [i32], col: [i32], w: [f32], g: [f32], p: [f32], mut y: [f32]) -> i32 {
+    for i in 0..p.len() {
+        let v = g[i]*p[i]
+        for j in off[i].to_u64()..off[i+1].to_u64() {
+            v = v+w[j]*(p[i]-p[col[j].to_u64()])
+        }
+        y[i]=v
+    }
+    1
+}
+
+@export("pt_pcg")
+pub fn pt_pcg(off: [i32], col: [i32], w: [f32], g: [f32], inv: [f32], b: [f32],
+              mut x: [f32], mut r: [f32], mut z: [f32], mut d: [f32], mut ad: [f32], steps: i32) -> i32 {
+    for i in 0..b.len() {
+        x[i]=0.0f32
+        r[i]=b[i]
+        z[i]=b[i]*inv[i]
+        d[i]=z[i]
+    }
+    let rho=pt_dot(r,z)
+    for it in 0..steps.to_u64() {
+        let ok=pt_apply(off,col,w,g,d,mut ad)
+        if ok!=1 { return -1 }
+        let den=pt_dot(d,ad)
+        if den<=0.0f32 || rho<=0.0f32 { return -2 }
+        let alpha=rho/den
+        for i in 0..b.len() {
+            x[i]=x[i]+alpha*d[i]
+            r[i]=r[i]-alpha*ad[i]
+            z[i]=inv[i]*r[i]
+        }
+        let next=pt_dot(r,z)
+        let beta=next/rho
+        for i in 0..b.len() { d[i]=z[i]+beta*d[i] }
+        rho=next
+    }
+    1
+}
+
+@export("pt_grad")
+pub fn pt_grad(off: [i32], edge: [i32], faces: [f32], cells: [f32], p: [f32], mut out: [f32]) -> i32 {
+    for i in 0..(off.len()-1) {
+        let a = off[i].to_u64()
+        let b = off[i+1].to_u64()
+        let x=0.0f32
+        let y=0.0f32
+        let z=0.0f32
+        let lo=0.0f32
+        let hi=0.0f32
+        for j in a..b {
+            let dv=p[edge[2*j].to_u64()]-p[i]
+            if dv>hi { hi=dv }
+            if dv<lo { lo=dv }
+            let id=edge[2*j+1].to_u64()
+            let k=(id/2)*8
+            let w=1.0f32-faces[k+3]
+            if id%2==1 { w= -faces[k+3] }
+            let t=dv*w
+            x=x+t*faces[k]
+            y=y+t*faces[k+1]
+            z=z+t*faces[k+2]
+        }
+        let h=i*4
+        let s=1.0f32/cells[h+3]
+        x=x*s
+        y=y*s
+        z=z*s
+        let r=1.0f32
+        for j in a..b {
+            let k=(edge[2*j+1].to_u64()/2)*8+4
+            let v=(faces[k]-cells[h])*x+(faces[k+1]-cells[h+1])*y+(faces[k+2]-cells[h+2])*z
+            if v>hi { if hi/v<r { r=hi/v } }
+            if v<lo { if lo/v<r { r=lo/v } }
+        }
+        out[h]=r*x
+        out[h+1]=r*y
+        out[h+2]=r*z
+        out[h+3]=0.0f32
+    }
+    1
+}
+@export("pt_sum")
+pub fn pt_sum(a: [f32]) -> f32 {
+    let v = 0.0f32
+    let c = 0.0f32
+    for block in 0..((a.len()+31)/32) {
+        let end = block*32+32
+        if end > a.len() { end = a.len() }
+        let s = 0.0f32
+        for k in (block*32)..end { s = s+a[k] }
+        let y = s-c
+        let t = v+y
+        c = (t-v)-y
+        v = t
+    }
+    v
+}
+
+@export("pt_triad")
+pub fn pt_triad(a: [f32], b: [f32], mut y: [f32]) -> i32 {
+    for i in 0..a.len() { y[i]=a[i]+0.5f32*b[i] }
+    1
+}

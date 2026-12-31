@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,"><title>Pillow Talk · Osprey</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#0a131e;color:#eef4fa;font:15px/1.5 system-ui,sans-serif;max-width:1150px;padding:40px 4% 80px}
+header,main,.run{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px}
+header{color:#78dfcf;letter-spacing:2px;font:bold 13px monospace;padding-bottom:20px;border-bottom:1px solid #26394a}
+h1{font-size:clamp(36px,5vw,56px);letter-spacing:-2px;margin:23px 0 0}p,small,footer{color:#a4b7c9}p{margin:5px 0 24px}small{display:block;font-size:13px}
+button{background:#75e4cc;color:#0b2430;padding:12px 20px;border:0;border-radius:8px;font:600 14px system-ui;cursor:pointer}
+button:hover{filter:brightness(1.12)}button:disabled{opacity:.48;cursor:default}#quick,#save{background:#203346;color:#e2f5fc}
+.run{justify-content:flex-start;gap:10px}#save{margin-left:auto}
+.info{margin:22px 0;text-align:right;color:#d0deea}
+progress{width:100%;accent-color:#75e4cc;height:9px;display:block;margin:23px 0 10px;border:0}
+#status{font:14px/1.5 monospace;color:#8fe4d4;min-height:24px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px;margin:28px 0 12px}
+.cards div{border-radius:10px;padding:18px;background:#112131;border:1px solid #22364a}
+strong{display:block;font-size:26px;font-variant-numeric:tabular-nums}
+table{width:100%;white-space:nowrap;font-variant-numeric:tabular-nums;border-collapse:collapse;font-size:14px}
+td,th{text-align:right;padding:11px 9px;border-bottom:1px solid #223345}td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}
+th{font-size:12px;color:#a1b7cb;background:#132435}td:first-child{color:#7bdcc8}
+tr:hover{background:#0e1e2d}.fail{color:#ffaf83}footer{margin-top:24px;font-size:13px}
+</style>
+<header><span>OSPREY &nbsp;/&nbsp; M5.24.2</span><span>PT01 &nbsp; · &nbsp; FP32</span></header>
+<main><div><h1>Pillow Talk</h1><p>CPU and GPU exchange on the G025 pressure system</p></div>
+<div class="info"><div id="cpu"></div><small id="gpu">WebGPU adapter identified at start</small></div></main>
+<div class="run"><button id="quick" disabled>Quick check</button><button id="full" disabled>Full benchmark</button><button disabled id="save">Save JSON ↓</button></div>
+<progress id="progress" max="10" value="0"></progress><div role="status" id="status">Connecting to the local server…</div>
+<section class="cards">
+<div><small>GPU vs native CPU</small><strong id="gain">—</strong></div>
+<div><small>Batch vs step waits</small><strong id="batch">—</strong></div>
+<div><small>Two-case throughput gain</small><strong id="lanes">—</strong></div>
+<div><small>Logical triad rate</small><strong id="band">—</strong></div>
+</section>
+<p><small>Ratios above 1 mean faster for eight pressure steps. Transfer sizes are logical bytes per trial. All data stays on this computer.</small></p>
+<div style="overflow:auto"><table><thead><tr><th>Group</th><th>Operation</th><th>To GPU</th><th>From GPU</th><th>Median ms</th><th>p95 ms</th><th>Error</th></tr></thead><tbody id="rows"></tbody></table></div>
+<footer>450,532 cells · 1,418,151 faces · Blood 0.0.28 &amp; WGSL<br>✓ indicates zero error or a timing-only probe. See README for verification and timing boundaries. These are operator tests. Full CFD runtime and convergence remain open.</footer>
+<script src="protocol.js"></script><script src="bench.js"></script></html>
