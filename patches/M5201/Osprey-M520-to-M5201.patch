@@ -1,0 +1,368 @@
+diff --git a/Dockerfile b/Dockerfile
+index 83ad0317bba7fc861d2a7e17329141b15c1c45b4..18b0ddfbccd591e7cd832729be37ab00466790f9 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -22,6 +22,14 @@ COPY engine/foam520/ /build/
+ RUN FOAM_LIBBIN=/usr/lib OSPREY_BUILD_OUTPUT="$OSPREY_SOLVER" python /build/build.py \
+     && chmod 0755 "$OSPREY_SOLVER"
+ 
++# Use a separate build layer to reuse the existing solver and Python caches.
++FROM compiler AS predicates
++RUN apt-get update && apt-get install -y --no-install-recommends libcgal-dev \
++    && rm -rf /var/lib/apt/lists/*
++COPY engine/verify520.cpp /build/
++RUN g++ -std=c++17 -O1 -fno-fast-math -ffp-contract=off -frounding-math /build/verify520.cpp \
++    -lmpfr -lgmp -o /usr/local/bin/ospreySurfaceCheck
++
+ FROM foam AS runtime
+ RUN apt-get update && apt-get install -y --no-install-recommends \
+         nodejs libgomp1 libgl1 libx11-6 libxrender1 libxt6 fonts-dejavu-core passwd \
+@@ -34,6 +42,9 @@ COPY requirements.txt ./
+ RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
+     && python -m pip check
+ COPY --from=compiler /usr/local/bin/ospreySimpleFoam /usr/local/bin/ospreySimpleFoam
++RUN apt-get update && apt-get install -y --no-install-recommends libmpfr6 libgmp10 \
++    && rm -rf /var/lib/apt/lists/*
++COPY --from=predicates /usr/local/bin/ospreySurfaceCheck /usr/local/bin/ospreySurfaceCheck
+ COPY engine ./engine
+ RUN chmod -R a+rX engine
+ ENV PYTHONPATH=/opt/osprey/engine HOME=/home/osprey \
+@@ -42,6 +53,7 @@ USER 10001:10001
+ # Validate the exact CPU executable and native Python wheels as the app user.
+ RUN node -e 'if (+process.versions.node.split(".")[0] < 18) process.exit(1)' \
+     && python engine/foam520/test_slab.py \
++    && python engine/test_surface520.py \
+     && python engine/test_native520.py \
+     && python engine/traces.py --self-test \
+     && python -c 'import campaign517, search519, tempfile, pathlib; from PIL import features; from pop517 import baseline, build; assert features.check("webp"); root = tempfile.TemporaryDirectory(); print("G025 CAD mass (g)", build(baseline(), pathlib.Path(root.name)/"model")["g"])'
+diff --git a/engine/campaign517.py b/engine/campaign517.py
+index 30cc40a7ea110830502ec0ada2e3102c2b5c5d02..f9367710e526ab033f0fca9dc0205599d80cce6f 100644
+--- a/engine/campaign517.py
++++ b/engine/campaign517.py
+@@ -89,8 +89,18 @@ class Campaign:
+             self.stage(c['id'],'building airframe')
+             with self.slot(self.cpu),self.timing.measure('neutral'):
+                 with self.timing.measure('geometry'):pop.build(c,here)
+-                self.stage(c['id'],'volume mesh')
+-                with self.timing.measure('mesh'):mesh.prepare(here,self.rt.foam_env,'cruise')
++                self.stage(c['id'],'surface checks')
++                def surface_ready(info):
++                    self.stage(c['id'],'volume mesh')
++                    if c['id']=='G025':
++                        self.status(f"G025 surface PASS · {info['faces']:,} triangles · building volume mesh")
++                try:
++                    with self.timing.measure('mesh'):
++                        mesh.prepare(here,self.rt.foam_env,'cruise',on_skin=surface_ready)
++                except (mesh.MeshReject,RuntimeError):
++                    for name in ('surface.json','surface.log','surfaceConvert.log','predicates.log'):
++                        if (here/name).is_file():atomic(dest/name,(here/name).read_bytes())
++                    raise
+                 self.stage(c['id'],'disk refinement')
+                 with self.timing.measure('disk_mesh'):meta=powered.finish(here,self.rt.foam_env,c['p'])
+                 model=powered.load(here/'model.json')
+diff --git a/engine/mesh517.py b/engine/mesh517.py
+index 86b0d91435732752599cc39b1d5155f26e3c2980..06b347e0cba5c884d6ef96ca6ff32b8164515fc8 100644
+--- a/engine/mesh517.py
++++ b/engine/mesh517.py
+@@ -25,24 +25,31 @@ def checked_skin(root,env,model):
+     dest=case/'constant/triSurface/body.stl'
+     dest.parent.mkdir(exist_ok=True)
+     # Retry small physical tolerances (0 through 0.12 mm) at boolean seams.
+-    # Every accepted version must pass the identical topology tests.
++    # G025 was calibrated on the 0.001 mm tessellation. Reproduce that
++    # surface independently of v1912's platform-dependent ray test.
++    tolerances=(.02,.01,.005,.001,.12,.035,.055,.08,.003,.0005,0.)
++    if model.get('id')=='G025':
++        tolerances=(.001,)+tuple(t for t in tolerances if t!=.001)
+     errors=[]
+-    for tol in (.02,.01,.005,.001,.12,.035,.055,.08,.003,.0005,0.):
++    for tol in tolerances:
+         try:
+             info=airskin(model,dest,tol)
+         except (AssertionError,ValueError,RuntimeError) as exc:
+             raise MeshReject('Boolean skin '+str(exc)) from exc
+         require(info['closed_components']==1,'Disconnected skin or cavity')
+-        try: validate_skin(root,env)
++        try: info['validation']=validate_skin(root,env,info['faces'])
+         except MeshReject as exc:
+             errors.append(dict(simplify_mm=tol,reason=str(exc)[-250:]))
+             continue
+         info['rejected_attempts']=errors
+         (root/'surface.json').write_text(json.dumps(info))
+         return info
+-    raise MeshReject('Skin invalid at all simplification tolerances '+str(errors))
+-def surface(root,env,model):
++    (root/'surface.json').write_text(json.dumps(dict(rejected_attempts=errors)))
++    reasons=list(dict.fromkeys(row['reason'] for row in errors))
++    raise MeshReject(f"Skin rejected at {len(errors)} tolerances · "+' / '.join(reasons)[:330])
++def surface(root,env,model,on_skin=None):
+     info=checked_skin(root,env,model)
++    if on_skin is not None:on_skin(info)
+     case=root/'case'
+     dictionaries(case,model)
+     run(root,env,'block',['blockMesh'])
+@@ -51,9 +58,40 @@ def surface(root,env,model):
+     n=re.findall(r'Number of intersected edges\s*:\s*(\d+)',txt.split('Initial mesh :')[0])
+     require(n and int(n[-1])>0,'Base grid missed skin')
+     return dict(skin_sha256=info['sha256'],simplify_mm=info['simplify_mm'],initial_intersections=int(n[-1]))
+-def validate_skin(root,env):
+-    txt=run(root,env,'surface',['surfaceCheck','-checkSelfIntersection','constant/triSurface/body.stl'])
+-    require("Surface has no illegal triangles." in txt and "Surface is closed" in txt and "Surface is not self-intersecting" in txt and re.search(r'Number of unconnected parts : 1\s',txt),'Skin closure/self-intersection failed')
++def validate_skin(root,env,expected_faces):
++    """Keep OpenFOAM topology gates. Require exact predicates on every parsed surface.
++
++    The stock v1912 self-intersection test reports different answers for
++    identical input on amd64 and arm64. Log its answer on both platforms.
++    Use the same triSurface reader as snappyHexMesh, then round-trip its
++    scalar64 coordinates with 17 significant digits and preserve indexing.
++    """
++    src='constant/triSurface/body.stl'
++    txt=run(root,env,'surface',['surfaceCheck','-checkSelfIntersection',src])
++    require("Surface has no illegal triangles." in txt,'OpenFOAM illegal triangles')
++    require("Surface is closed." in txt,'OpenFOAM open surface')
++    require(re.search(r'Number of unconnected parts\s*:\s*1\s',txt),'OpenFOAM disconnected skin')
++    require(re.search(r'Number of zones \(connected area with consistent normal\)\s*:\s*1\s',txt),
++            'OpenFOAM inconsistent normals')
++    n=re.search(r'(?m)^Triangles\s*:\s*(\d+)\s',txt)
++    require(n and int(n[1])==expected_faces,'OpenFOAM face count mismatch')
++    advisory=re.search(r'Surface is self-intersecting at (\d+) locations?',txt)
++    if not advisory and "Surface is not self-intersecting" not in txt:
++        raise RuntimeError('Incomplete OpenFOAM surface diagnostic')
++    obj=root/'case'/'verify520.obj'
++    try:
++        run(root,env,'surfaceConvert',['surfaceConvert','-precision','17',src,obj.name])
++        check=subprocess.run(['ospreySurfaceCheck',obj.name,str(expected_faces)],
++            cwd=root/'case',env=env,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
++        (root/'predicates.log').write_text(check.stdout)
++        if check.returncode==2: raise MeshReject('CGAL '+check.stdout.strip()[-200:])
++        if check.returncode or check.stdout.strip()!=f'CGAL clean {expected_faces}':
++            raise RuntimeError(f'Surface verifier error {check.returncode}: {check.stdout[-180:]}')
++    finally:
++        obj.unlink(missing_ok=True)
++    return dict(openfoam_topology='closed, connected, consistently oriented',
++                openfoam_intersection_reports=int(advisory[1]) if advisory else 0,
++                cgal_self_intersections=0,checked_faces=expected_faces)
+ def dictionaries(case,model):
+     p=model['p'];sysdir=case/'system'
+     def vec(a):return '('+' '.join('%.11g'%float(k) for k in a)+')'
+@@ -240,7 +278,7 @@ def inspect(root,env,mode,allow_relocation=False):
+                 max_skew=float(re.search(r'Max skewness\s*=\s*(\S+)',basic)[1]),
+                 points_sha256=hashlib.sha256((pm/'points').read_bytes()).hexdigest())
+ 
+-def prepare(root,env,mode='cruise',baseline=None,degrees=None):
++def prepare(root,env,mode='cruise',baseline=None,degrees=None,on_skin=None):
+     """Build a new case inside root from a neutral model, or copy the neutral
+     mesh in baseline/case to a distinct destination before modifying it.
+     Controls, inlet, solver dictionaries and force references must be set by
+@@ -271,7 +309,7 @@ def prepare(root,env,mode='cruise',baseline=None,degrees=None):
+     stats=dict(mode=mode,elevator_deg=delta,half=mode!='wind',nominal_surface_target_mm=7.8125)
+     shutil.copytree(home/'base',case)
+     if baseline is None:
+-        stats.update(surface(root,env,model))
++        stats.update(surface(root,env,model,on_skin))
+         body_target(pm)
+         stats.update(wake(root,env,p))
+     else:
+diff --git a/engine/native520.py b/engine/native520.py
+index 019722b86c4735f20f491e8946ba39e438533c59..15d1aefafbd7f43604a2462896ba270351c884bd 100644
+--- a/engine/native520.py
++++ b/engine/native520.py
+@@ -95,11 +95,13 @@ class Runtime:
+             raise RuntimeError('Use the little-endian Linux container with the compiled ospreySimpleFoam')
+         self.binary = str(Path(self.binary).resolve())
+         for tool in (self.binary, 'blockMesh', 'snappyHexMesh', 'mirrorMesh', 'refineHexMesh', 'surfaceCheck',
+-                     'checkMesh', 'postProcess'):
++                     'surfaceConvert', 'checkMesh', 'postProcess'):
+             test = subprocess.run([tool, '-help'], env=env, text=True, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT)
+             if test.returncode or '1912' not in test.stdout or 'LSB;label=32;scalar=64' not in test.stdout:
+                 raise RuntimeError(f'OpenFOAM v1912 FP64 preflight failed for {tool}: {test.stdout[-400:]}')
++        if not shutil.which('ospreySurfaceCheck', path=env.get('PATH')):
++            raise RuntimeError('Missing CGAL verifier. Build the updated M5.20.1 Docker image.')
+         self.info = dict(backend='cpu', arch=platform.machine(), precision='FP64', foam='v1912',
+                          solver='ospreySimpleFoam', solver_sha256=fields._hash(self.binary),
+                          pressure_relTol=0.01, source='diskAcceleration')
+diff --git a/engine/test_surface520.py b/engine/test_surface520.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..af148666465a18b966107e87c436359792eb45cb
+--- /dev/null
++++ b/engine/test_surface520.py
+@@ -0,0 +1,67 @@
++"""Native geometry regression. No CFD solve and no writes to the campaign."""
++import json
++import os
++from pathlib import Path
++import shutil
++import tempfile
++
++import mesh517 as mesh
++import pop517 as pop
++
++
++def synthetic(root, env, ring, *, close=True, copies=1):
++    # An octahedron with crossing equator edges remains a single, oriented,
++    # topologically closed shell. A topology-only test would accept it.
++    faces = []
++    for i in range(copies):
++        dx = 4*i
++        for top in (True, False):
++            apex = (dx, 0, 1 if top else -1)
++            points = [(x+dx, y, 0) for x,y in ring]
++            if not top:
++                points.reverse()
++            faces.extend((apex, a, b) for a,b in zip(points, points[1:] + points[:1]))
++    if not close:
++        faces.pop()
++    dest = root/'case/constant/triSurface/body.stl'
++    with dest.open('w') as out:
++        print('solid body', file=out)
++        for face in faces:
++            print('facet normal 0 0 0\nouter loop', file=out)
++            for point in face:
++                print('vertex', *point, file=out)
++            print('endloop\nendfacet', file=out)
++        print('endsolid body', file=out)
++    return mesh.validate_skin(root, env, len(faces))
++
++
++def main():
++    env = {k:v for k,v in os.environ.items() if k!='PWD'}
++    with tempfile.TemporaryDirectory() as temp:
++        root = Path(temp)
++        pop.build(pop.baseline(), root)
++        shutil.copytree(mesh.home/'base', root/'case')
++        info = mesh.checked_skin(root, env, json.loads((root/'model.json').read_text()))
++        assert info['simplify_mm']==.001 and info['faces']==17686, info
++        assert info['validation']['cgal_self_intersections']==0
++        print('G025 surface PASS', info['faces'], 'triangles', info['validation'], flush=True)
++        a,b,c,d = (1,0),(0,1),(-1,0),(0,-1)
++        good = [a,b,c,d]
++        assert synthetic(root,env,good)['checked_faces']==8
++        for ring,kwargs,expected in [
++            ([a,c,b,d], {}, 'CGAL self-intersection'),
++            (good, {'close':False}, 'OpenFOAM open surface'),
++            (good, {'copies':2}, 'OpenFOAM disconnected skin'),
++        ]:
++            try:
++                synthetic(root,env,ring,**kwargs)
++            except mesh.MeshReject as exc:
++                assert expected in str(exc), (expected, str(exc))
++                print('Rejected as expected:', exc)
++            else:
++                raise AssertionError('Missed '+expected)
++    print('Surface regression PASS')
++
++
++if __name__=='__main__':
++    main()
+diff --git a/engine/verify520.cpp b/engine/verify520.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..27e48330d5fe67df903d2a78db844a69d1789cec
+--- /dev/null
++++ b/engine/verify520.cpp
+@@ -0,0 +1,49 @@
++// Test the indexed surface actually read by OpenFOAM. Input is the restricted
++// OBJ written by v1912 surfaceConvert -precision 17 (no normals or textures).
++#include <CGAL/Exact_predicates_inexact_constructions_kernel.h>
++#include <CGAL/Surface_mesh.h>
++#include <CGAL/Polygon_mesh_processing/self_intersections.h>
++#include <CGAL/Polygon_mesh_processing/connected_components.h>
++#include <fstream>
++#include <iostream>
++#include <sstream>
++#include <string>
++#include <cmath>
++using Kernel = CGAL::Exact_predicates_inexact_constructions_kernel;
++using Mesh = CGAL::Surface_mesh<Kernel::Point_3>;
++namespace PMP = CGAL::Polygon_mesh_processing;
++int reject(const char* msg) { std::cerr << msg << '\n'; return 2; }
++int main(int argc, char** argv) {
++    if (argc != 3) return 1;
++    std::ifstream input(argv[1]);
++    if (!input) return 1;
++    Mesh mesh;
++    std::string line, tag, extra;
++    while (std::getline(input, line)) {
++        std::istringstream in(line);
++        if (!(in >> tag) || tag.front() == '#' || tag == "o" || tag == "g") continue;
++        if (tag == "v") {
++            double x,y,z;
++            if (!(in >> x >> y >> z) || (in >> extra) ||
++                !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
++                return reject("bad vertex");
++            mesh.add_vertex({x,y,z});
++        } else if (tag == "f") {
++            unsigned int a,b,c;
++            if (!(in >> a >> b >> c) || (in >> extra) || a==0 || b==0 || c==0 ||
++                a>mesh.number_of_vertices() || b>mesh.number_of_vertices() || c>mesh.number_of_vertices())
++                return reject("bad triangle");
++            Mesh::Vertex_index A(a-1), B(b-1), C(c-1);
++            if (CGAL::collinear(mesh.point(A),mesh.point(B),mesh.point(C)))
++                return reject("degenerate triangle");
++            if (mesh.add_face(A,B,C)==Mesh::null_face()) return reject("inconsistent topology");
++        } else return reject("unexpected OBJ record");
++    }
++    if (!input.eof() || mesh.number_of_faces()==0 || mesh.number_of_faces()!=std::stoul(argv[2]))
++        return reject("face count mismatch");
++    if (!CGAL::is_valid_polygon_mesh(mesh) || !CGAL::is_closed(mesh)) return reject("invalid/open mesh");
++    auto cc = mesh.add_property_map<Mesh::Face_index,std::size_t>("f:cc",0).first;
++    if (PMP::connected_components(mesh, cc)!=1) return reject("disconnected surface");
++    if (PMP::does_self_intersect(mesh)) return reject("self-intersection");
++    std::cout << "CGAL clean " << mesh.number_of_faces() << '\n';
++}
+diff --git a/release.py b/release.py
+index 888d7ae955ab99433e6df0b0b7ef3541e6754352..1a0a338b9b4607337b72fac18281be84f23856a7 100644
+--- a/release.py
++++ b/release.py
+@@ -3,9 +3,9 @@ from pathlib import Path
+ from zipfile import ZipFile, ZIP_DEFLATED
+ import sys
+ BASE=Path(__file__).resolve().parent
+-stamp="Osprey-M520"
++stamp="Osprey-M5201"
+ def files():
+-    for name in ['.dockerignore','.gitignore','Dockerfile','compose.yaml','requirements.txt','app.py','console.html','README.md','test_dashboard.py','release.py']:
++    for name in ['.dockerignore','.gitignore','Dockerfile','start-mac.sh','compose.yaml','requirements.txt','app.py','console.html','README.md','test_dashboard.py','release.py']:
+         yield BASE/name
+     for folder in ('archive','evidence','blood','engine/foam520','engine/models520','engine/base','engine/power'):
+         for f in sorted((BASE/folder).rglob('*')):
+@@ -13,9 +13,9 @@ def files():
+             if folder=='blood' and f.name!='Dockerfile' and f.suffix not in ['.blood','.csv','.py']:continue
+             if folder=='engine/foam520' and f.name=='ospreySimpleFoam':continue
+             yield f
+-    for name in ('airskin campaign517 clearance517 founders519 gpu517 make_proxy mesh517 mix519 native520 particle_capture passage87 pictures517 pipeline520 podwall87 pods520 pop517 powered review517 score score517 search519 smooth87 solver517 split517 store517 structure519 traces wind wing519 test519 test_families520 testmix519 test_native520 test_passage87 test_pipeline520 test_vertical520').split():
++    for name in ('airskin campaign517 clearance517 founders519 gpu517 make_proxy mesh517 mix519 native520 particle_capture passage87 pictures517 pipeline520 podwall87 pods520 pop517 powered review517 score score517 search519 smooth87 solver517 split517 store517 structure519 traces wind wing519 test519 test_families520 testmix519 test_native520 test_surface520 test_passage87 test_pipeline520 test_vertical520').split():
+         yield BASE/'engine'/(name+'.py')
+-    for name in ('THREE-LICENSE.txt a08b517.json display520.json engine.js g025.json gallery517.html loft517.js mass.js mirrorMeshDict modules520.json pod520.json render517.js snap.inc spars.js three.js').split():
++    for name in ('verify520.cpp THREE-LICENSE.txt a08b517.json display520.json engine.js g025.json gallery517.html loft517.js mass.js mirrorMeshDict modules520.json pod520.json render517.js snap.inc spars.js three.js').split():
+         yield BASE/'engine'/name
+ if __name__=='__main__':
+     out=Path(sys.argv[1] if len(sys.argv)>1 else stamp+'-Docker.zip')
+diff --git a/start-mac.sh b/start-mac.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..ec6b251f0d5eb02fbdf6485d2c9e4884440af859
+--- /dev/null
++++ b/start-mac.sh
+@@ -0,0 +1,22 @@
++#!/bin/sh
++# First launch on a Mac with Docker Desktop. Does not require Docker Compose.
++set -eu
++cd "$(dirname "$0")"
++name=osprey-m5201
++if ! docker info >/dev/null; then
++    echo "Start Docker Desktop and wait for the engine to be ready." >&2
++    exit 1
++fi
++if docker container inspect "$name" >/dev/null 2>&1; then
++    if [ "$(docker inspect -f '{{.Config.Image}}' "$name")" != "$name:local" ]; then
++        echo "Another container uses the name $name. No changes made." >&2
++        exit 1
++    fi
++    docker start "$name" >/dev/null
++else
++    BUILDKIT_PROGRESS=plain docker build -t "$name:local" .
++    docker run -d --name "$name" --init --stop-timeout 600 \
++        -p 127.0.0.1:8081:8080 -e CAMPAIGN=flight-01-fixed -e WORKERS=2 \
++        -v osprey-m5201-data:/data -v osprey-m5201-scratch:/scratch "$name:local"
++fi
++echo 'Open http://127.0.0.1:8081 and select Start run when the dashboard is ready.'
