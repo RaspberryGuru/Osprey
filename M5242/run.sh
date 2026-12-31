@@ -2,7 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" != arm64 ] && [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+os=$(uname -s)
+if [ "$os" = Darwin ] && [ "$(uname -m)" != arm64 ] && [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
     exec /usr/bin/arch -arm64 /bin/sh ./run.sh "$@"
 fi
 command -v python3 >/dev/null || { echo "Python 3 required. Install Xcode Command Line Tools."; exit 1; }
@@ -16,7 +17,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/osprey-pt.XXXXXXXX")
 trap 'case "$work" in */osprey-pt.????????) rm -rf "$work";; esac' EXIT
 export TMPDIR="$work" BLOOD_JOBS=1
 ext=so
-if [ "$(uname -s)" = Darwin ]; then
+if [ "$os" = Darwin ]; then
     ext=dylib
     mac=$(sw_vers -productVersion)
     [ "${mac%%.*}" -ge 15 ] && [ "$(uname -m)" = arm64 ] || { echo "Use macOS 15+ arm64 or sh run.sh web"; exit 1; }
