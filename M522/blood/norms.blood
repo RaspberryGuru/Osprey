@@ -1,0 +1,49 @@
+namespace gradient
+
+// Per-worker local outputs, ordered as four vector gradients then three
+// scalar components of bounded convection. Never form a relative error on a
+// single cell: the reference can be exactly zero, e.g. after limiting.
+@export("blood_norms")
+pub fn blood_norms(grad: [f64], rows: [f64], reference: [f64], mut out: [f64]) -> i32 {
+    let n = grad.len() / 20
+    if n == 0 || n * 20 != grad.len() || rows.len() != n * 7 ||
+        reference.len() != n * 15 || out.len() != 21 { return -1 }
+    for k in 0..21 { out[k] = 0.0 }
+    for i in 0..n {
+        for k in 0..15 {
+            let ref = reference[i * 15 + k]
+            let f = k / 3
+            let calc = 0.0
+            if k < 12 {
+                calc = grad[i * 20 + 5 * f + k % 3]
+            } else {
+                f = k - 8
+                calc = rows[i * 7 + f]
+            }
+            let delta = calc - ref
+            out[f] = out[f] + delta * delta
+            out[7 + f] = out[7 + f] + ref * ref
+            if delta > out[14 + f] { out[14 + f] = delta }
+            if -delta > out[14 + f] { out[14 + f] = -delta }
+        }
+    }
+    1
+}
+
+test "lanes, sign, zero reference and malformed output" {
+    let g: [f64; 20] = [0.0; 20]
+    let r: [f64; 7] = [0.0; 7]
+    let y: [f64; 15] = [0.0; 15]
+    let z: [f64; 21] = [0.0; 21]
+    g[2] = 4.0
+    g[10] = -3.0
+    y[2] = 5.0
+    r[6] = 7.0
+    y[14] = 3.0
+    assert blood_norms(g, r, y, mut z) == 1
+    assert z[0] == 1.0 && z[7] == 25.0 && z[14] == 1.0
+    assert z[2] == 9.0 && z[9] == 0.0 && z[16] == 3.0
+    assert z[6] == 16.0 && z[13] == 9.0 && z[20] == 4.0
+    let short: [f64; 20] = [0.0; 20]
+    assert blood_norms(g, r, y, mut short) == -1
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "gradient"
+    version: "0.2.0"
+    ffi: Ffi { symbols: ["blood_grad","blood_fused","blood_upwind","blood_norms","blood_roundtrip"] }
+}

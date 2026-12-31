@@ -1,0 +1,42 @@
+{
+  "aircraft": 25,
+  "archived_scores_verified": 25,
+  "archives": [
+    {
+      "aircraft": 12,
+      "sha256": "47faea01b2aaaef6faf6fe696215c13389b41c324ae6400ad45eb935b2f288c5"
+    },
+    {
+      "aircraft": 13,
+      "sha256": "dfb41008b20a7c56de9ea358c9a22749de6656e5cf3d87916fb45744373b1bac"
+    }
+  ],
+  "assumptions": "Five terminal conditions per previously balanced aircraft. Fixed operating points, power and geometry. Whole-run continuity peak bounds every prefix. Historical extended mesh warnings remain.",
+  "checks": [
+    200,
+    240,
+    280,
+    320
+  ],
+  "near_ties": 91,
+  "numerical_screen": "HOLD",
+  "passed_pairs": 1,
+  "prefix_steps": {
+    "280": 4,
+    "320": 121
+  },
+  "rank_agrees": true,
+  "rank_pair_count": 300,
+  "reasons": {
+    "reference has unresolved final conditions": 24,
+    "trial has unresolved final conditions": 24
+  },
+  "scope": "Fixed-point Vela GPU trace prefixes vs their own 320-step results. No CPU speedup measured.",
+  "score_inversions": 0,
+  "separation": "Diagnostic replay includes panel cases. It never trains or runs the predictor. Its frozen history excludes panel cases.",
+  "settled_at_320": 27,
+  "settled_at_first_pass_or_cap": 27,
+  "terminal_cases": 125,
+  "verified_prefixes": 500,
+  "within_comparison_limits": 25
+}

@@ -1,0 +1,29 @@
+namespace gradient
+
+// Estimate input quantization only. The returned array stays FP64 so both
+// calculations use the identical reconstruction and convection code.
+@export("blood_roundtrip")
+pub fn blood_roundtrip(input: [f64], stride: u64, start: u64, stop: u64,
+                        mut output: [f64]) -> i32 {
+    if stride == 0 || stop > stride || start >= stop || input.len() != output.len() ||
+        input.len() % stride != 0 { return -1 }
+    for k in 0..input.len() {
+        let lane = k % stride
+        let value = input[k]
+        if lane >= start && lane < stop {
+            output[k] = value.to_f32().to_f64()
+        } else {
+            output[k] = value
+        }
+    }
+    1
+}
+
+test "only rounded lanes lose bits" {
+    let x: [f64; 4] = [1.00000000001, 1.00000000001, -1.00000000001, -1.00000000001]
+    let y: [f64; 4] = [0.0; 4]
+    assert blood_roundtrip(x, 2, 1, 2, mut y) == 1
+    assert y[0] == x[0] && y[1] == 1.0 && y[2] == x[2] && y[3] == -1.0
+    assert blood_roundtrip(x, 0, 0, 1, mut y) == -1
+    assert blood_roundtrip(x, 3, 1, 2, mut y) == -1
+}
