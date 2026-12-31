@@ -1,0 +1,289 @@
+namespace gradient
+
+// Inputs are read-only global arrays; each worker gets a disjoint output span.
+// C arrays use element counts. Each signed directed face has (Sx, Sy, Sz, w).
+// Boundary entries point into the pressure array's ghost-cell suffix.
+@export("blood_grad")
+pub fn blood_grad(first: i32, last: i32, offsets: [i32], neighbour: [i32],
+                   coeff: [f64], delta: [f64], pressure: [f64], inv_vol: [f64],
+                   mut out: [f64]) -> i32 {
+    if first < 0 || last < first { return -1 }
+    let begin = first.to_u64()
+    let end = last.to_u64()
+    if offsets.len() <= end || pressure.len() < end || inv_vol.len() < end ||
+        out.len() != (end - begin) * 5 || coeff.len() != neighbour.len() * 4 ||
+        delta.len() != neighbour.len() * 3 { return -1 }
+
+    for i in begin..end {
+        let p = pressure[i]
+        let lo = p
+        let hi = p
+        let x = 0.0
+        let y = 0.0
+        let z = 0.0
+        let a = offsets[i]
+        let b = offsets[i + 1]
+        if a < 0 || b < a || b.to_u64() > neighbour.len() { return -1 }
+        for k in a.to_u64()..b.to_u64() {
+            let q = pressure[neighbour[k].to_u64()]
+            let base = 4 * k
+            let w = coeff[base + 3]
+            let v = w * p + (1.0 - w) * q
+            x = x + v * coeff[base]
+            y = y + v * coeff[base + 1]
+            z = z + v * coeff[base + 2]
+            if q < lo { lo = q }
+            if q > hi { hi = q }
+        }
+        let dst = 5 * (i - begin)
+        let scale = inv_vol[i]
+        x = x * scale
+        y = y * scale
+        z = z * scale
+        // Limit the extrapolation at every face centre to the local range.
+        let upper = hi - p
+        let lower = lo - p
+        let limit = 1.0
+        for k in a.to_u64()..b.to_u64() {
+            let r = 3 * k
+            let d = delta[r] * x + delta[r + 1] * y + delta[r + 2] * z
+            if d > upper + 1e-300 {
+                let ratio = upper / d
+                if ratio < limit { limit = ratio }
+            } else if d < lower - 1e-300 {
+                let ratio = lower / d
+                if ratio < limit { limit = ratio }
+            }
+        }
+        out[dst] = x * limit
+        out[dst + 1] = y * limit
+        out[dst + 2] = z * limit
+        out[dst + 3] = lo
+        out[dst + 4] = hi
+    }
+    1
+}
+
+test "disjoint worker span and a boundary cell" {
+    let offsets: [i32; 3] = [0, 1, 3]
+    let nbr: [i32; 3] = [1, 0, 2]
+    let coeff: [f64; 12] = [1.0, 2.0, 3.0, 0.25, -1.0, -2.0, -3.0, 0.75,
+                             0.0, 1.0, 0.0, 0.0]
+    let delta: [f64; 9] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    let p: [f64; 3] = [1.0, 5.0, 9.0]
+    let inv_v: [f64; 2] = [2.0, 3.0]
+    let out: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    assert blood_grad(1, 2, offsets, nbr, coeff, delta, p, inv_v, mut out) == 1
+    assert out[0] == -4.0 && out[1] == 1.0 && out[2] == -12.0
+    assert out[3] == 1.0 && out[4] == 9.0
+    assert blood_grad(0, 1, offsets, nbr, coeff, delta, p, inv_v, mut out) == 1
+    assert out[0] == 4.0 && out[1] == 8.0 && out[2] == 12.0
+    assert out[3] == 1.0 && out[4] == 5.0
+}
+
+test "invalid CSR range rejected" {
+    let offsets: [i32; 2] = [0, 2]
+    let nbr: [i32; 1] = [0]
+    let coeff: [f64; 4] = [1.0, 0.0, 0.0, 0.5]
+    let delta: [f64; 3] = [0.0, 0.0, 0.0]
+    let p: [f64; 1] = [1.0]
+    let inv_v: [f64; 1] = [1.0]
+    let out: [f64; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    assert blood_grad(0, 1, offsets, nbr, coeff, delta, p, inv_v, mut out) == -1
+    assert blood_grad(0, 2, offsets, nbr, coeff, delta, p, inv_v, mut out) == -1
+}
+
+// One lane per field. Each coefficient and face displacement is shared by
+// all four independent reconstructions. No face arrays are allocated here.
+@inline(always)
+priv fn broadcast(x: f64) -> simd<f64, 4> {
+    std.simd.f64x4.splat(x)
+}
+
+@inline(always)
+priv fn fields_at(field: [f64], stride: u64, i: u64) -> simd<f64, 4> {
+    std.simd.f64x4.from_array([field[i], field[stride + i],
+                               field[2 * stride + i], field[3 * stride + i]])
+}
+
+@inline(always)
+priv fn reduce_limit(limit: simd<f64, 4>, d: simd<f64, 4>,
+                     lo: simd<f64, 4>, hi: simd<f64, 4>) -> simd<f64, 4> {
+    let high = d > hi + broadcast(1e-300)
+    let low = d < lo - broadcast(1e-300)
+    let mask = high | low
+    if !std.simd.boolx4.any(mask) { return limit }
+    // Inactive lanes use 1/1 so constant fields never divide by zero.
+    let bound = std.simd.f64x4.select(high, hi, lo)
+    let num = std.simd.f64x4.select(mask, bound, broadcast(1.0))
+    let den = std.simd.f64x4.select(mask, d, broadcast(1.0))
+    std.simd.f64x4.min(num / den, limit)
+}
+
+@export("blood_fused")
+pub fn blood_fused(first: i32, last: i32, offsets: [i32], neighbour: [i32],
+                    coeff: [f64], delta: [f64], field: [f64], inv_vol: [f64],
+                    mut out: [f64]) -> i32 {
+    if first < 0 || last < first { return -1 }
+    let begin = first.to_u64()
+    let end = last.to_u64()
+    let stride = field.len() / 4
+    if field.len() % 4 != 0 || stride < inv_vol.len() || inv_vol.len() < end ||
+        offsets.len() <= end || out.len() != (end - begin) * 20 ||
+        coeff.len() != neighbour.len() * 4 || delta.len() != neighbour.len() * 3 { return -1 }
+
+    for i in begin..end {
+        let a = offsets[i]
+        let b = offsets[i + 1]
+        if a < 0 || b < a || b.to_u64() > neighbour.len() { return -1 }
+        let p = fields_at(field, stride, i)
+        let lo = p
+        let hi = p
+        let x = broadcast(0.0)
+        let y = broadcast(0.0)
+        let z = broadcast(0.0)
+        for k in a.to_u64()..b.to_u64() {
+            let j = neighbour[k]
+            if j < 0 || j.to_u64() >= stride { return -1 }
+            let q = fields_at(field, stride, j.to_u64())
+            let base = 4 * k
+            let w = coeff[base + 3]
+            let v = broadcast(w) * p + broadcast(1.0 - w) * q
+            x = x + v * broadcast(coeff[base])
+            y = y + v * broadcast(coeff[base + 1])
+            z = z + v * broadcast(coeff[base + 2])
+            lo = std.simd.f64x4.min(q, lo)
+            hi = std.simd.f64x4.max(q, hi)
+        }
+        let scale = broadcast(inv_vol[i])
+        x = x * scale
+        y = y * scale
+        z = z * scale
+        let upper = hi - p
+        let lower = lo - p
+        let limit = broadcast(1.0)
+        for k in a.to_u64()..b.to_u64() {
+            let r = 3 * k
+            let d = broadcast(delta[r]) * x + broadcast(delta[r + 1]) * y +
+                    broadcast(delta[r + 2]) * z
+            limit = reduce_limit(limit, d, lower, upper)
+        }
+        let gx = std.simd.f64x4.to_array(x * limit)
+        let gy = std.simd.f64x4.to_array(y * limit)
+        let gz = std.simd.f64x4.to_array(z * limit)
+        let mn = std.simd.f64x4.to_array(lo)
+        let mx = std.simd.f64x4.to_array(hi)
+        for lane in 0..4 {
+            let dst = 20 * (i - begin) + 5 * lane
+            out[dst] = gx[lane]
+            out[dst + 1] = gy[lane]
+            out[dst + 2] = gz[lane]
+            out[dst + 3] = mn[lane]
+            out[dst + 4] = mx[lane]
+        }
+    }
+    1
+}
+
+// Bounded upwind: subtracting div(phi)*U leaves only internal inflow.
+// A prescribed boundary uses its fixed value in either direction. Caller
+// supplies zero flux for zeroGradient faces whose two terms cancel.
+@export("blood_upwind")
+pub fn blood_upwind(first: i32, last: i32, offsets: [i32], neighbour: [i32],
+                     flux: [f64], field: [f64], inv_vol: [f64],
+                     mut offdiag: [f64], mut out: [f64]) -> i32 {
+    if first < 0 || last < first { return -1 }
+    let begin = first.to_u64()
+    let end = last.to_u64()
+    let n = inv_vol.len()
+    let stride = field.len() / 4
+    if field.len() % 4 != 0 || stride < n || n < end || offsets.len() <= end ||
+        out.len() != (end - begin) * 7 || flux.len() != neighbour.len() { return -1 }
+    let start = offsets[begin]
+    let stop = offsets[end]
+    if start < 0 || stop < start || stop.to_u64() > flux.len() ||
+        (stop - start).to_u64() != offdiag.len() { return -1 }
+
+    for i in begin..end {
+        let a = offsets[i]
+        let b = offsets[i + 1]
+        if a < start || b < a || b > stop { return -1 }
+        let diag = 0.0
+        let rhs_x = 0.0
+        let rhs_y = 0.0
+        let rhs_z = 0.0
+        let x = 0.0
+        let y = 0.0
+        let z = 0.0
+        for k in a.to_u64()..b.to_u64() {
+            let j = neighbour[k]
+            if j < 0 || j.to_u64() >= stride { return -1 }
+            let cell = j.to_u64()
+            let phi = flux[k]
+            let face = k - start.to_u64()
+            offdiag[face] = 0.0
+            if phi < 0.0 || (cell >= n && phi != 0.0) {
+                diag = diag - phi
+                let ux = field[stride + cell]
+                let uy = field[2 * stride + cell]
+                let uz = field[3 * stride + cell]
+                if cell < n {
+                    offdiag[face] = phi
+                    x = x + phi * ux
+                    y = y + phi * uy
+                    z = z + phi * uz
+                } else {
+                    rhs_x = rhs_x - phi * ux
+                    rhs_y = rhs_y - phi * uy
+                    rhs_z = rhs_z - phi * uz
+                }
+            }
+        }
+        let dst = 7 * (i - begin)
+        let scale = inv_vol[i]
+        out[dst] = diag
+        out[dst + 1] = rhs_x
+        out[dst + 2] = rhs_y
+        out[dst + 3] = rhs_z
+        out[dst + 4] = (diag * field[stride + i] + x - rhs_x) * scale
+        out[dst + 5] = (diag * field[2 * stride + i] + y - rhs_y) * scale
+        out[dst + 6] = (diag * field[3 * stride + i] + z - rhs_z) * scale
+    }
+    1
+}
+
+test "fused limiter handles opposite slopes and two constant fields" {
+    let offsets: [i32; 3] = [0, 1, 3]
+    let nbr: [i32; 3] = [1, 0, 2]
+    let coeff: [f64; 12] = [1.0, 2.0, 3.0, 0.25, -1.0, -2.0, -3.0, 0.75,
+                             0.0, 1.0, 0.0, 0.0]
+    let delta: [f64; 9] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+    let field: [f64; 12] = [1.0, 5.0, 9.0, -2.0, -10.0, -18.0,
+                             0.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    let volume: [f64; 2] = [2.0, 3.0]
+    let out: [f64; 20] = [0.0; 20]
+    let expected: [f64; 20] = [-4.0, 1.0, -12.0, 1.0, 9.0,
+                                8.0, -2.0, 24.0, -18.0, -2.0,
+                                0.0, 0.0, 0.0, 0.0, 0.0,
+                                0.0, 0.0, 0.0, 1.0, 1.0]
+    assert blood_fused(1, 2, offsets, nbr, coeff, delta, field, volume, mut out) == 1
+    for i in 0..20 { assert out[i] == expected[i] }
+    assert blood_fused(0, 2, offsets, nbr, coeff, delta, field, volume, mut out) == -1
+}
+
+test "bounded upwind assembles inflow, fixed value, outflow and zero flux" {
+    let offsets: [i32; 3] = [0, 1, 6]
+    let nbr: [i32; 6] = [1, 0, 2, 0, 2, 2]
+    let flux: [f64; 6] = [2.0, -2.0, -3.0, 5.0, 1.0, 0.0]
+    let field: [f64; 12] = [1.0, 5.0, 9.0, 2.0, 6.0, 7.0,
+                             -1.0, -5.0, -2.0, 9.0, 9.0, 9.0]
+    let inv_v: [f64; 2] = [2.0, 3.0]
+    let offdiag: [f64; 5] = [10.0; 5]
+    let out: [f64; 7] = [10.0; 7]
+    let expected: [f64; 7] = [4.0, 14.0, -4.0, 18.0, 18.0, -42.0, 0.0]
+    assert blood_upwind(1, 2, offsets, nbr, flux, field, inv_v, mut offdiag, mut out) == 1
+    assert offdiag[0] == -2.0
+    for i in 1..5 { assert offdiag[i] == 0.0 }
+    for i in 0..7 { assert out[i] == expected[i] }
+    assert blood_upwind(0, 1, offsets, nbr, flux, field, inv_v, mut offdiag, mut out) == -1
+}

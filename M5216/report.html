@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Osprey · M5.21.6 · CPU report</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1621;--panel:#112232;--line:#294051;--sub:#afc4d3;--ink:#edf6fc;--a:#72e7d0;--b:#82b8e7;--warn:#ffba83}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1060px;margin:auto;padding:clamp(16px,4vw,46px)}
+header,.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+header{font-weight:650;letter-spacing:.08em;color:var(--a);font-size:13px}h1,h2,p{margin:0}
+h1{font-size:clamp(28px,5vw,43px);line-height:1.14;letter-spacing:-.04em;margin:24px 0 12px}h2{font-size:20px}
+p,footer,small{color:var(--sub)}p{margin:6px 0 14px}b{color:var(--a)}strong{font-size:23px;display:block;color:var(--ink)}.warn{color:var(--warn)}
+section,#drop{background:var(--panel);border:1px solid var(--line);padding:clamp(14px,3vw,24px);margin:18px 0;border-radius:12px}
+#drop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-style:dashed}#drop.hover{border-color:var(--a)}
+button{border:none;color:#0f2630;background:var(--a);border-radius:7px;font:inherit;font-weight:650;padding:9px 18px;cursor:pointer}
+button:hover{background:#abffee}#filename,#system{overflow-wrap:anywhere;min-width:0}
+.stats,.fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-top:18px;color:var(--sub);font-size:13px}
+.stats div,.fields div{padding:0 0 0 12px;border-left:2px solid var(--line)}.fields strong{font-size:16px}
+.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;text-align:right;font-size:14px}
+td,th{padding:9px 8px;border-bottom:1px solid var(--line)}th{color:var(--sub);font-size:13px;font-weight:500}
+td:first-child,th:first-child{text-align:left;padding-left:0}td:last-child,th:last-child{padding-right:0}
+td.g{width:26%;min-width:125px}.track{height:9px;background:#24394b;border-radius:3px;overflow:hidden}
+i{display:block;height:100%;background:var(--b);border-radius:3px}.best i{background:var(--a)}.best td:first-child{color:var(--a)}
+tr.start td{padding-top:16px;border-top:2px solid #38566d}
+footer{font-size:13px;margin-bottom:16px}#error{color:var(--warn)}.quiet{font-size:13px;margin-top:14px;margin-bottom:0}
+</style>
+<main>
+<header><span>OSPREY &nbsp; / &nbsp; M5.21.6</span><span>BLOOD &nbsp; · &nbsp; CPU FP64</span></header>
+<h1>G025 benchmark</h1>
+<p>Compare kernel timings, worker allocation and agreement with the reference fields.</p>
+<div id="drop">
+<button id="choose" type="button">Open JSON</button><input hidden type="file" id="upload" accept=".json,application/json">
+<span id="filename">Drop a completed M5.21.6 report here. The file stays on this device.</span>
+</div>
+<div id="error" role="alert"></div>
+<div id="output" hidden>
+<section><div class="head"><h2 id="system"></h2><b id="status"></b></div><div id="stats" class="stats"></div></section>
+<section><h2>Kernel time</h2>
+<p>Lower is faster. Teal marks the lowest median within each workload. Bars show elapsed time on a common scale.</p>
+<div class="scroll"><table><thead><tr><th>Workload</th><th>Workers</th><th>Samples</th><th>Median · ms</th><th></th><th>P95 · ms</th><th>Min–max · ms</th></tr></thead><tbody id="times"></tbody></table></div>
+<p class="quiet" id="layout"></p></section>
+<section><h2>Queue throughput</h2>
+<p>Higher is faster. Each sample times an entire batch. Compare policies with the same number of ready jobs.</p>
+<div class="scroll"><table><thead><tr><th>Policy</th><th>Ready</th><th>Workers</th><th>Slots</th><th>Median · ms</th><th>P95 · ms</th><th>Jobs/s</th><th></th></tr></thead><tbody id="policies"></tbody></table></div>
+<p id="verdict" class="quiet"></p><p class="quiet">Jobs/s uses all completed batches divided by their total duration. Teal marks the highest observed rate for each batch size. Identical allocations are repeat measurements. A job is one combined replay.</p></section>
+<section><div class="head"><h2>Numerical checks</h2><b id="accuracy"></b></div>
+<p id="limits"></p><div class="fields" id="fields"></div>
+<p class="quiet">Gradients use OpenFOAM reference fields. The convection reference combines native divergence with upwind selection and the bounded correction.</p>
+</section>
+</div>
+<footer>Frozen-field replay only. These timings exclude the rest of the CFD solve, meshing, trim and aircraft ranking. P95 uses the nearest rank and can equal the maximum for short runs.</footer>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+const ms=n=>n>=.01?n.toFixed(2):n.toPrecision(3);
+const sci=n=>n===0?'0':n.toExponential(2);
+const names=new Map([
+ ['scalar_launch',['Scalar · launch',0]],['scalar_pool',['Scalar · pool',0]],
+ ['fused',['Fused · original',0]],['morton',['Fused · Morton',0]],
+ ['assembly',['Assembly',1]],['legacy_combined',['Scalar + assembly',2]],['combined',['Fused + assembly',2]]]);
+const policies=new Map([['adaptive','Adaptive'],['all_on_one','All on one'],['one_per_job','One per job']]);
+const count=n=>Number.isSafeInteger(n)&&n>0&&n<1e9;
+const positive=n=>Number.isFinite(n)&&n>=0&&n<1e12;
+function requireValid(value){if(!value)throw Error('Invalid report');}
+function samples(v){
+ requireValid(Array.isArray(v)&&v.length>0&&v.length<=50000&&v.every(n=>positive(n)&&n>0));
+ const a=v.slice().sort((x,y)=>x-y),n=a.length;
+ return {n,min:a[0],max:a[n-1],med:(a[n>>1]+a[(n-1)>>1])/2,p95:a[Math.ceil(n*.95)-1],total:a.reduce((s,x)=>s+x,0)};
+}
+function render(d){
+ requireValid(d&&d.test==='Osprey M5.21.6'&&typeof d.host==='string'&&typeof d.mode==='string'&&typeof d.status==='string');
+ requireValid([d.cap,d.step,d.cells,d.refs].every(count)&&d.refs<=d.cells&&[d.max_abs,d.peak_mib,d.reorder_ms].every(positive));
+ requireValid(Array.isArray(d.l2)&&d.l2.length===7&&d.l2.every(positive));
+ requireValid(['original','morton'].includes(d.layout)&&Array.isArray(d.timings)&&d.timings.length&&d.timings.length<=400&&Array.isArray(d.queue)&&d.queue.length<=400);
+ const times=d.timings.map(x=>{
+   requireValid(names.has(x.name)&&count(x.workers));
+   return {...samples(x.ms),workers:x.workers,label:names.get(x.name)[0],group:names.get(x.name)[1]};
+ }).sort((a,b)=>a.group-b.group||a.workers-b.workers);
+ const queue=d.queue.map(x=>{
+   requireValid(policies.has(x.policy)&&[x.workers,x.slots,x.ready].every(count));
+   const m=samples(x.ms),rate=1000*x.ready*m.n/m.total;
+   requireValid(Number.isFinite(rate));
+   return {...m,rate,group:x.ready,label:policies.get(x.policy),workers:x.workers,slots:x.slots};
+ }).sort((a,b)=>a.group-b.group||b.rate-a.rate);
+ const verdict={fixed_plan:'matches a fixed allocation',inconclusive:'no clear advantage',faster_in_replay:'ahead of both controls'};
+ el('verdict').textContent=Array.isArray(d.decisions)?d.decisions.map(x=>{
+    requireValid(count(x.ready)&&Object.hasOwn(verdict,x.status));
+    return x.ready+' ready · '+verdict[x.status];
+ }).join('    /    '):'';
+ const errorsOk=d.max_abs<=1e-5&&Math.max(...d.l2)<=1e-9;
+ const passed=d.status==='PASS'&&errorsOk;
+ el('system').textContent=d.host+' · '+d.mode+' · step '+d.step;
+ el('status').textContent=passed?'PASS':'HOLD';
+ el('status').className=passed?'':'warn';
+ // HTML fragments receive only validated numbers and labels from the fixed maps.
+ const card=(label,value)=>'<div>'+label+'<strong>'+value+'</strong></div>';
+ el('stats').innerHTML=card('Cells',fmt(d.cells))+card('Reference cells',fmt(d.refs))+card('Worker cap',d.cap)+card('Peak process',fmt(d.peak_mib)+' MiB');
+ function table(rows,key,fastest){
+   const largest=Math.max(...rows.map(x=>x[key]));
+   return rows.map((x,i)=>{
+     const best=fastest(...rows.filter(y=>x.group===y.group).map(y=>y[key]))===x[key];
+     const split=i>0&&x.group!==rows[i-1].group;
+     const bar='<td class="g"><div class="track"><i style="width:'+Math.max(.3,100*x[key]/largest).toFixed(2)+'%"></i></div></td>';
+     const col=n=>'<td>'+n+'</td>';
+     const tail=key==='med'?col(x.workers)+col(x.n)+col(ms(x.med))+bar+col(ms(x.p95))+col(ms(x.min)+'–'+ms(x.max)):
+       col(x.group)+col(x.workers)+col(x.slots)+col(ms(x.med))+col(ms(x.p95))+col(ms(x.rate))+bar;
+     return '<tr class="'+(best?'best ':'')+(split?'start':'')+'">'+col(x.label)+tail+'</tr>';
+   }).join('');
+ }
+ el('times').innerHTML=table(times,'med',Math.min);
+ el('policies').innerHTML=queue.length?table(queue,'rate',Math.max):'<tr><td colspan="8">No queue trials in this report.</td></tr>';
+ el('layout').textContent='Selected layout · '+(d.layout==='morton'?'Morton':'original')+'   /   One-time reorder · '+ms(d.reorder_ms)+' ms';
+ el('accuracy').textContent=errorsOk?'Within limits':'Outside limits';
+ el('accuracy').className=errorsOk?'':'warn';
+ el('limits').textContent='Maximum absolute error '+sci(d.max_abs)+' (limit 1e−5). Relative L2 errors below have a limit of 1e−9 per field.';
+ el('fields').innerHTML=['∇p','∇Ux','∇Uy','∇Uz','Convection X','Convection Y','Convection Z'].map((k,i)=>card(k,sci(d.l2[i]))).join('');
+}
+let token=0;
+async function openReport(file){
+ if(!file)return;
+ const current=++token;
+ el('error').textContent='';el('output').hidden=true;el('filename').textContent=file.name;
+ try{
+   requireValid(file.size>0&&file.size<=8*1024*1024);
+   const d=JSON.parse(await file.text());
+   if(token!==current)return;
+   render(d);el('output').hidden=false;
+ }catch{
+   if(token===current) el('error').textContent='Unable to read this file. Choose a complete Osprey M5.21.6 JSON report under 8 MiB.';
+ }
+}
+el('choose').onclick=()=>el('upload').click();
+el('upload').onchange=e=>{openReport(e.target.files[0]);e.target.value='';};
+el('drop').ondragover=e=>{e.preventDefault();el('drop').classList.add('hover');};
+el('drop').ondragleave=()=>el('drop').classList.remove('hover');
+el('drop').ondrop=e=>{e.preventDefault();el('drop').classList.remove('hover');openReport(e.dataTransfer.files[0]);};
+</script></html>

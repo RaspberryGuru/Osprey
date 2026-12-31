@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Osprey · M5.21.6 · CPU report</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1621;--panel:#112232;--line:#294051;--sub:#afc4d3;--ink:#edf6fc;--a:#72e7d0;--b:#82b8e7;--warn:#ffba83}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1060px;margin:auto;padding:clamp(16px,4vw,46px)}
+header,.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+header{font-weight:650;letter-spacing:.08em;color:var(--a);font-size:13px}h1,h2,p{margin:0}
+h1{font-size:clamp(28px,5vw,43px);line-height:1.14;letter-spacing:-.04em;margin:24px 0 12px}h2{font-size:20px}
+p,footer,small{color:var(--sub)}p{margin:6px 0 14px}b{color:var(--a)}strong{font-size:23px;display:block;color:var(--ink)}.warn{color:var(--warn)}
+section,#drop{background:var(--panel);border:1px solid var(--line);padding:clamp(14px,3vw,24px);margin:18px 0;border-radius:12px}
+#drop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-style:dashed}#drop.hover{border-color:var(--a)}
+button{border:none;color:#0f2630;background:var(--a);border-radius:7px;font:inherit;font-weight:650;padding:9px 18px;cursor:pointer}
+button:hover{background:#abffee}#filename,#system{overflow-wrap:anywhere;min-width:0}
+.stats,.fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-top:18px;color:var(--sub);font-size:13px}
+.stats div,.fields div{padding:0 0 0 12px;border-left:2px solid var(--line)}.fields strong{font-size:16px}
+.scroll{overflow:auto}table{border-collapse:collapse;white-space:nowrap;width:100%;text-align:right;font-size:14px}
+td,th{padding:9px 8px;border-bottom:1px solid var(--line)}th{color:var(--sub);font-size:13px;font-weight:500}
+td:first-child,th:first-child{text-align:left;padding-left:0}td:last-child,th:last-child{padding-right:0}
+td.g{width:26%;min-width:125px}.track{height:9px;background:#24394b;border-radius:3px;overflow:hidden}
+i{display:block;height:100%;background:var(--b);border-radius:3px}.best i{background:var(--a)}.best td:first-child{color:var(--a)}
+tr.start td{padding-top:16px;border-top:2px solid #38566d}
+footer{font-size:13px;margin-bottom:16px}#error{color:var(--warn)}.quiet{font-size:13px;margin-top:14px;margin-bottom:0}
+</style>
+<main>
+<header><span>OSPREY &nbsp; / &nbsp; M5.21.6</span><span>BLOOD &nbsp; · &nbsp; CPU FP64</span></header>
+<h1>G025 benchmark</h1>
+<p>Compare kernel timings, worker allocation and agreement with the reference fields.</p>
+<div id="examples"><span>Linux reference runs &nbsp;</span>
+<button id="a" type="button">Step 240</button>
+<button id="b" type="button">Step 245</button></div>
+<div id="drop">
+<button id="choose" type="button">Open JSON</button><input hidden type="file" id="upload" accept=".json,application/json">
+<span id="filename">Drop a completed M5.21.6 report here. The file stays on this device.</span>
+</div>
+<div id="error" role="alert"></div>
+<div id="output" hidden>
+<section><div class="head"><h2 id="system"></h2><b id="status"></b></div><div id="stats" class="stats"></div></section>
+<section><h2>Kernel time</h2>
+<p>Lower is faster. Teal marks the lowest median within each workload. Bars show elapsed time on a common scale.</p>
+<div class="scroll"><table><thead><tr><th>Workload</th><th>Workers</th><th>Samples</th><th>Median · ms</th><th></th><th>P95 · ms</th><th>Min–max · ms</th></tr></thead><tbody id="times"></tbody></table></div>
+<p class="quiet" id="layout"></p></section>
+<section><h2>Queue throughput</h2>
+<p>Higher is faster. Each sample times an entire batch. Compare policies with the same number of ready jobs.</p>
+<div class="scroll"><table><thead><tr><th>Policy</th><th>Ready</th><th>Workers</th><th>Slots</th><th>Median · ms</th><th>P95 · ms</th><th>Jobs/s</th><th></th></tr></thead><tbody id="policies"></tbody></table></div>
+<p id="verdict" class="quiet"></p><p class="quiet">Jobs/s uses all completed batches divided by their total duration. Teal marks the highest observed rate for each batch size. Identical allocations are repeat measurements. A job is one combined replay.</p></section>
+<section><div class="head"><h2>Numerical checks</h2><b id="accuracy"></b></div>
+<p id="limits"></p><div class="fields" id="fields"></div>
+<p class="quiet">Gradients use OpenFOAM reference fields. The convection reference combines native divergence with upwind selection and the bounded correction.</p>
+</section>
+</div>
+<footer>Frozen-field replay only. These timings exclude the rest of the CFD solve, meshing, trim and aircraft ranking. P95 uses the nearest rank and can equal the maximum for short runs.</footer>
+</main>
+<script>
+'use strict';
+const el=id=>document.getElementById(id);
+const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+const ms=n=>n>=.01?n.toFixed(2):n.toPrecision(3);
+const sci=n=>n===0?'0':n.toExponential(2);
+const names=new Map([
+ ['scalar_launch',['Scalar · launch',0]],['scalar_pool',['Scalar · pool',0]],
+ ['fused',['Fused · original',0]],['morton',['Fused · Morton',0]],
+ ['assembly',['Assembly',1]],['legacy_combined',['Scalar + assembly',2]],['combined',['Fused + assembly',2]]]);
+const policies=new Map([['adaptive','Adaptive'],['all_on_one','All on one'],['one_per_job','One per job']]);
+const count=n=>Number.isSafeInteger(n)&&n>0&&n<1e9;
+const positive=n=>Number.isFinite(n)&&n>=0&&n<1e12;
+function requireValid(value){if(!value)throw Error('Invalid report');}
+function samples(v){
+ requireValid(Array.isArray(v)&&v.length>0&&v.length<=50000&&v.every(n=>positive(n)&&n>0));
+ const a=v.slice().sort((x,y)=>x-y),n=a.length;
+ return {n,min:a[0],max:a[n-1],med:(a[n>>1]+a[(n-1)>>1])/2,p95:a[Math.ceil(n*.95)-1],total:a.reduce((s,x)=>s+x,0)};
+}
+function render(d){
+ requireValid(d&&d.test==='Osprey M5.21.6'&&typeof d.host==='string'&&typeof d.mode==='string'&&typeof d.status==='string');
+ requireValid([d.cap,d.step,d.cells,d.refs].every(count)&&d.refs<=d.cells&&[d.max_abs,d.peak_mib,d.reorder_ms].every(positive));
+ requireValid(Array.isArray(d.l2)&&d.l2.length===7&&d.l2.every(positive));
+ requireValid(['original','morton'].includes(d.layout)&&Array.isArray(d.timings)&&d.timings.length&&d.timings.length<=400&&Array.isArray(d.queue)&&d.queue.length<=400);
+ const times=d.timings.map(x=>{
+   requireValid(names.has(x.name)&&count(x.workers));
+   return {...samples(x.ms),workers:x.workers,label:names.get(x.name)[0],group:names.get(x.name)[1]};
+ }).sort((a,b)=>a.group-b.group||a.workers-b.workers);
+ const queue=d.queue.map(x=>{
+   requireValid(policies.has(x.policy)&&[x.workers,x.slots,x.ready].every(count));
+   const m=samples(x.ms),rate=1000*x.ready*m.n/m.total;
+   requireValid(Number.isFinite(rate));
+   return {...m,rate,group:x.ready,label:policies.get(x.policy),workers:x.workers,slots:x.slots};
+ }).sort((a,b)=>a.group-b.group||b.rate-a.rate);
+ const verdict={fixed_plan:'matches a fixed allocation',inconclusive:'no clear advantage',faster_in_replay:'ahead of both controls'};
+ el('verdict').textContent=Array.isArray(d.decisions)?d.decisions.map(x=>{
+    requireValid(count(x.ready)&&Object.hasOwn(verdict,x.status));
+    return x.ready+' ready · '+verdict[x.status];
+ }).join('    /    '):'';
+ const errorsOk=d.max_abs<=1e-5&&Math.max(...d.l2)<=1e-9;
+ const passed=d.status==='PASS'&&errorsOk;
+ el('system').textContent=d.host+' · '+d.mode+' · step '+d.step;
+ el('status').textContent=passed?'PASS':'HOLD';
+ el('status').className=passed?'':'warn';
+ // HTML fragments receive only validated numbers and labels from the fixed maps.
+ const card=(label,value)=>'<div>'+label+'<strong>'+value+'</strong></div>';
+ el('stats').innerHTML=card('Cells',fmt(d.cells))+card('Reference cells',fmt(d.refs))+card('Worker cap',d.cap)+card('Peak process',fmt(d.peak_mib)+' MiB');
+ function table(rows,key,fastest){
+   const largest=Math.max(...rows.map(x=>x[key]));
+   return rows.map((x,i)=>{
+     const best=fastest(...rows.filter(y=>x.group===y.group).map(y=>y[key]))===x[key];
+     const split=i>0&&x.group!==rows[i-1].group;
+     const bar='<td class="g"><div class="track"><i style="width:'+Math.max(.3,100*x[key]/largest).toFixed(2)+'%"></i></div></td>';
+     const col=n=>'<td>'+n+'</td>';
+     const tail=key==='med'?col(x.workers)+col(x.n)+col(ms(x.med))+bar+col(ms(x.p95))+col(ms(x.min)+'–'+ms(x.max)):
+       col(x.group)+col(x.workers)+col(x.slots)+col(ms(x.med))+col(ms(x.p95))+col(ms(x.rate))+bar;
+     return '<tr class="'+(best?'best ':'')+(split?'start':'')+'">'+col(x.label)+tail+'</tr>';
+   }).join('');
+ }
+ el('times').innerHTML=table(times,'med',Math.min);
+ el('policies').innerHTML=queue.length?table(queue,'rate',Math.max):'<tr><td colspan="8">No queue trials in this report.</td></tr>';
+ el('layout').textContent='Selected layout · '+(d.layout==='morton'?'Morton':'original')+'   /   One-time reorder · '+ms(d.reorder_ms)+' ms';
+ el('accuracy').textContent=errorsOk?'Within limits':'Outside limits';
+ el('accuracy').className=errorsOk?'':'warn';
+ el('limits').textContent='Maximum absolute error '+sci(d.max_abs)+' (limit 1e−5). Relative L2 errors below have a limit of 1e−9 per field.';
+ el('fields').innerHTML=['∇p','∇Ux','∇Uy','∇Uz','Convection X','Convection Y','Convection Z'].map((k,i)=>card(k,sci(d.l2[i]))).join('');
+}
+let token=0;
+async function openReport(file){
+ if(!file)return;
+ const current=++token;
+ el('error').textContent='';el('output').hidden=true;el('filename').textContent=file.name;
+ try{
+   requireValid(file.size>0&&file.size<=8*1024*1024);
+   const d=JSON.parse(await file.text());
+   if(token!==current)return;
+   render(d);el('output').hidden=false;
+ }catch{
+   if(token===current) el('error').textContent='Unable to read this file. Choose a complete Osprey M5.21.6 JSON report under 8 MiB.';
+ }
+}
+el('choose').onclick=()=>el('upload').click();
+el('upload').onchange=e=>{openReport(e.target.files[0]);e.target.value='';};
+el('drop').ondragover=e=>{e.preventDefault();el('drop').classList.add('hover');};
+el('drop').ondragleave=()=>el('drop').classList.remove('hover');
+el('drop').ondrop=e=>{e.preventDefault();el('drop').classList.remove('hover');openReport(e.dataTransfer.files[0]);};
+
+const examples=[{"test":"Osprey M5.21.6","status":"PASS","host":"Linux-x86_64","mode":"full","cap":4,"blood":"0.0.28","precision":"FP64","step":240,"cells":446280,"refs":446280,"directed_faces":2777107,"peak_mib":1421.57,"load_ms":1834.528,"reorder_ms":1048.96,"layout":"morton","max_abs":2.55895429291e-08,"l2":[3.61063185306e-14,1.58744188282e-13,1.35388657032e-13,7.73902287654e-14,5.81946330989e-15,7.1905958307e-16,8.79858824922e-16],"timings":[{"name":"scalar_launch","workers":1,"ms":[102.118219,110.533264,86.739106,147.25985,108.516011,89.663761,97.909684,122.172348,106.801426,141.822492,140.504405,83.554855,89.033786,115.346505,71.701413,111.771257]},{"name":"scalar_pool","workers":1,"ms":[454.596406,95.754243,119.421125,116.818241,101.561806,84.18445,89.915064,117.26905,94.477655,95.636602,172.101051,83.421409,90.328869,82.842832,83.681662,83.699615]},{"name":"fused","workers":1,"ms":[81.041195,79.391247,85.976536,102.201912,63.058044,94.523888,79.451041,82.925616,77.619921,74.376,140.878814,65.657253,84.420605,76.116965,82.451081,58.394169]},{"name":"morton","workers":1,"ms":[69.187512,72.475879,45.519405,45.344531,42.84976,62.294108,55.350694,45.220514,79.388859,46.552763,62.224797,57.343042,43.399729,52.501877,47.952683,46.147903]},{"name":"scalar_launch","workers":2,"ms":[88.487235,77.922263,63.204121,65.966916,73.036678,59.884816,50.070147,58.12326,61.685181,56.784482,66.989509,51.621036,50.810684,66.341051,132.565561,77.168797]},{"name":"scalar_pool","workers":2,"ms":[55.55383,59.783473,52.738741,73.96413,66.687363,67.429052,76.873883,61.308402,55.600395,59.192953,53.725529,60.102133,62.541702,67.686199,96.474818,76.877237]},{"name":"fused","workers":2,"ms":[39.697648,46.300574,41.573806,42.06777,43.587692,39.077602,44.114547,37.056055,38.52596,37.466513,39.825024,39.50004,49.920612,41.376608,43.18107,48.429223]},{"name":"morton","workers":2,"ms":[26.812529,52.872662,30.559909,28.191067,28.269856,25.514443,30.521207,28.286752,25.007217,24.766343,28.849339,25.448983,31.175277,31.011891,26.357793,37.818675]},{"name":"scalar_launch","workers":3,"ms":[73.266553,84.465519,145.455162,47.152588,43.75873,69.780377,81.795784,51.059509,91.810454,50.372413,56.096764,90.528892,46.504902,84.215598,59.044619,48.259718]},{"name":"scalar_pool","workers":3,"ms":[70.556106,93.4126,65.561276,45.97976,50.00566,48.415493,48.660356,81.799365,85.202731,77.597483,52.507712,68.620623,58.084281,63.371649,39.193137,52.125617]},{"name":"fused","workers":3,"ms":[44.51718,56.340512,56.074231,27.4236,35.462086,54.090668,33.742958,52.661104,37.805789,39.543505,41.989532,51.324644,28.752985,28.451439,55.776831,31.395198]},{"name":"morton","workers":3,"ms":[37.888389,36.286624,35.243682,32.212581,25.28497,40.020595,24.69146,21.704527,24.373091,47.505064,42.330147,36.741104,32.316718,18.916834,33.560459,24.69111]},{"name":"scalar_launch","workers":4,"ms":[42.132717,35.363135,32.508747,39.6112,35.569032,42.932092,34.186396,34.969428,32.638923,52.682502,31.374712,43.21919,36.010832,43.709138,51.76925,55.80809]},{"name":"scalar_pool","workers":4,"ms":[35.295553,55.280305,33.630744,33.709502,39.909319,30.824774,31.798481,35.31962,36.357695,69.565581,34.746206,32.676575,45.656655,38.676701,33.51629,44.789156]},{"name":"fused","workers":4,"ms":[32.584501,31.396695,24.207587,23.086887,28.946882,22.987988,24.879065,19.339297,44.848286,43.307037,40.433746,24.258303,43.337288,23.172767,21.460856,21.210539]},{"name":"morton","workers":4,"ms":[54.43849,16.029402,23.296573,14.795943,17.655139,16.201777,28.192419,14.956719,18.32983,41.267313,16.793168,13.997994,17.032389,15.531006,30.316167,46.318413]},{"name":"assembly","workers":1,"ms":[24.084612,22.801327,25.797844,24.69423,20.974543,21.691744,27.347151,25.38421,23.683727,39.243431,23.239638,37.503513,30.217647,25.231169,23.455393,24.031571]},{"name":"combined","workers":1,"ms":[69.115272,93.123905,82.097385,61.646663,65.24005,66.465808,108.058676,122.453458,82.588991,80.686958,84.77695,70.748405,60.878134,92.648853,106.129077,66.559739]},{"name":"legacy_combined","workers":1,"ms":[135.477218,114.620428,128.155976,121.238711,112.270055,111.997284,116.499111,167.541375,125.769558,152.753771,144.295769,198.357695,95.205442,164.136932,134.503496,144.380016]},{"name":"assembly","workers":2,"ms":[15.080529,16.552974,13.263325,12.906567,170.306385,29.13376,13.51947,15.285318,15.205623,13.409626,14.845871,33.274041,12.374324,24.262846,13.129333,12.854108]},{"name":"combined","workers":2,"ms":[47.685742,41.166219,36.318441,36.449839,44.446699,41.015582,36.743011,45.402721,38.602924,39.479406,38.856447,47.673729,36.618744,29.071956,39.900091,36.968351]},{"name":"legacy_combined","workers":2,"ms":[77.834672,81.267602,111.459016,95.545801,87.049133,149.401881,95.655928,87.364468,82.350896,80.60594,81.845172,91.640699,69.499012,96.35026,76.086982,84.774889]},{"name":"assembly","workers":3,"ms":[9.721475,8.315636,16.065699,11.173458,8.88235,8.96186,8.871403,8.676711,10.695003,10.084112,14.968916,9.058666,9.537654,13.369489,13.594174,15.682662]},{"name":"combined","workers":3,"ms":[26.694252,28.534927,22.337795,23.17012,37.345224,26.179612,26.514381,25.035522,26.163581,28.928821,30.860308,47.278639,46.308805,60.553326,29.109132,33.98928]},{"name":"legacy_combined","workers":3,"ms":[48.243128,47.556132,48.764052,51.563092,51.855037,51.972354,54.621602,53.845884,62.239287,46.235571,54.193423,85.764627,65.174453,69.172719,69.867878,214.011798]},{"name":"assembly","workers":4,"ms":[21.984231,19.738877,29.222674,29.14391,7.970385,7.675622,6.519118,7.156318,8.27483,6.884874,9.352629,14.616475,6.481922,7.58888,9.510477,10.131192]},{"name":"combined","workers":4,"ms":[41.94595,43.640784,21.935308,50.798555,21.202924,23.293876,20.686655,25.226489,24.434004,23.267987,22.873703,19.082387,19.212934,19.341337,39.757765,33.445259]},{"name":"legacy_combined","workers":4,"ms":[54.128881,82.472099,92.836072,81.951414,46.205886,54.789396,48.053312,89.759644,44.178961,54.580546,103.400252,41.504289,35.46868,36.916683,51.713129,59.112333]}],"training":[{"ready":1,"workers":1,"slots":1,"mean_ms":68.669361},{"ready":1,"workers":2,"slots":1,"mean_ms":47.135038},{"ready":1,"workers":3,"slots":1,"mean_ms":43.482764},{"ready":1,"workers":4,"slots":1,"mean_ms":25.700112},{"ready":2,"workers":1,"slots":1,"mean_ms":183.259003},{"ready":2,"workers":2,"slots":2,"mean_ms":78.836398},{"ready":2,"workers":4,"slots":1,"mean_ms":66.137312},{"ready":2,"workers":4,"slots":2,"mean_ms":58.530349},{"ready":4,"workers":1,"slots":1,"mean_ms":288.164668},{"ready":4,"workers":2,"slots":2,"mean_ms":152.593934},{"ready":4,"workers":3,"slots":3,"mean_ms":122.388561},{"ready":4,"workers":4,"slots":1,"mean_ms":111.539838},{"ready":4,"workers":4,"slots":2,"mean_ms":94.343917},{"ready":4,"workers":4,"slots":4,"mean_ms":89.033836}],"decisions":[{"ready":1,"status":"fixed_plan"},{"ready":2,"status":"faster_in_replay"},{"ready":4,"status":"fixed_plan"}],"queue":[{"ready":1,"policy":"adaptive","workers":4,"slots":1,"ms":[21.515417,34.567746,21.345111,23.441982,30.572052,22.522381,21.95478,21.508077,23.453589]},{"ready":1,"policy":"one_per_job","workers":1,"slots":1,"ms":[55.282096,97.916703,70.334294,70.959157,64.799696,58.950175,73.853134,61.415573,56.242715]},{"ready":1,"policy":"all_on_one","workers":4,"slots":1,"ms":[19.919932,31.730328,22.121571,21.62361,24.016157,21.83565,23.7127,22.428363,22.076234]},{"ready":2,"policy":"adaptive","workers":4,"slots":2,"ms":[76.879662,98.701409,75.798332,85.290394,70.315065,63.771789,74.802495,65.11143,66.969572]},{"ready":2,"policy":"one_per_job","workers":2,"slots":2,"ms":[83.587076,115.716668,91.532665,73.685957,80.530537,77.591366,92.522307,77.746876,79.811602]},{"ready":2,"policy":"all_on_one","workers":4,"slots":1,"ms":[107.553575,125.792825,99.197641,80.639977,66.110006,64.658963,105.73271,72.143822,75.23324]},{"ready":4,"policy":"adaptive","workers":4,"slots":4,"ms":[78.64235,96.083196,108.935184,77.694952,79.060401,98.919412,84.466862,85.324356,84.56505]},{"ready":4,"policy":"one_per_job","workers":4,"slots":4,"ms":[79.151378,84.433522,81.681243,78.557493,78.081005,78.705736,85.99718,79.835068,79.547746]},{"ready":4,"policy":"all_on_one","workers":4,"slots":1,"ms":[90.649584,84.175594,108.195158,79.828278,83.87486,84.560183,79.449898,80.562796,82.764906]}]},{"test":"Osprey M5.21.6","status":"PASS","host":"Linux-x86_64","mode":"full","cap":4,"blood":"0.0.28","precision":"FP64","step":245,"cells":446280,"refs":446280,"directed_faces":2777107,"peak_mib":1421.83,"load_ms":538.387,"reorder_ms":187.111,"layout":"morton","max_abs":2.55859049503e-08,"l2":[3.60910596465e-14,1.58729806025e-13,1.34773918251e-13,7.67531120041e-14,5.74125873155e-15,7.22529568374e-16,8.96850711385e-16],"timings":[{"name":"scalar_launch","workers":1,"ms":[98.23473,106.238303,137.226194,114.90844,148.132709,104.858317,94.723282,76.243744,86.575362,92.571743,83.075391,73.287999,456.358265,91.514174,87.049568,91.100746]},{"name":"scalar_pool","workers":1,"ms":[108.834858,86.999161,103.892861,95.099584,139.092458,81.907934,73.78032,77.747046,85.260334,74.966303,77.513044,63.89707,96.802087,100.025232,83.803734,92.184721]},{"name":"fused","workers":1,"ms":[453.716284,67.959113,81.293598,89.363225,65.847455,306.518635,93.266765,54.348622,49.253391,49.628406,52.810865,62.406863,57.612284,63.637929,60.07371,63.682627]},{"name":"morton","workers":1,"ms":[108.79692,69.391368,46.023791,101.13922,50.131714,214.222088,46.532428,43.635436,35.836021,48.884239,35.605723,37.317465,48.560867,42.554261,46.974134,43.185963]},{"name":"scalar_launch","workers":2,"ms":[76.289064,58.25236,54.919764,52.871896,62.182795,54.906024,55.167858,61.406714,60.062479,65.807726,49.137326,52.89418,232.853773,42.358966,52.331312,86.455864]},{"name":"scalar_pool","workers":2,"ms":[62.072799,78.306085,57.906899,86.911039,55.831199,54.475064,53.037126,61.41238,59.24421,55.917699,57.74828,54.129333,54.141176,62.977944,56.046815,60.420898]},{"name":"fused","workers":2,"ms":[41.214165,34.607669,35.354556,38.180271,37.46018,34.715141,36.031361,36.444488,38.22286,35.489489,33.153993,42.655433,36.961128,33.943679,36.108778,35.859597]},{"name":"morton","workers":2,"ms":[228.104407,27.735267,25.070871,24.958651,26.108434,25.056689,23.414834,26.76133,24.2452,24.441762,22.744227,24.53391,25.22319,23.754846,24.369217,26.480105]},{"name":"scalar_launch","workers":3,"ms":[41.136011,43.368829,42.821244,42.765299,38.593914,235.164617,36.814557,37.845411,47.474048,39.103087,49.197747,52.460567,63.511994,68.737855,54.476214,55.873189]},{"name":"scalar_pool","workers":3,"ms":[42.285176,52.765867,42.588062,40.905525,41.212298,39.560117,38.413908,41.710198,40.35181,38.266682,48.133603,51.548291,45.450621,63.50797,43.853567,57.15986]},{"name":"fused","workers":3,"ms":[24.039415,28.701309,41.096603,26.321716,26.524793,24.378216,34.903165,26.065059,25.814201,24.872982,24.338657,26.716121,26.958105,51.547357,50.072704,58.251967]},{"name":"morton","workers":3,"ms":[20.957909,23.303336,20.467264,33.333623,17.17129,23.374953,23.125177,23.036152,19.69521,34.746929,16.399637,17.51674,36.647884,20.562237,20.088997,25.877916]},{"name":"scalar_launch","workers":4,"ms":[114.178742,47.249723,50.708612,46.488591,41.079405,63.214458,62.090473,72.225369,88.86423,96.389672,67.819767,50.472467,65.27255,60.814199,36.189202,33.052643]},{"name":"scalar_pool","workers":4,"ms":[49.212778,32.787303,49.352519,41.495777,38.072772,34.830764,40.243514,133.504123,69.883999,62.260099,51.52955,70.387222,47.265702,46.545946,48.363918,34.254975]},{"name":"fused","workers":4,"ms":[24.63398,21.525223,33.972911,23.506572,20.530814,20.271443,26.381956,58.539088,32.114753,22.930743,104.193417,41.08196,19.010011,21.329048,22.931343,19.240199]},{"name":"morton","workers":4,"ms":[16.832648,15.637788,22.209896,16.12426,14.540873,15.102561,16.986491,40.925974,40.070664,55.288526,48.170189,45.697448,14.579272,15.939918,15.581602,14.452901]},{"name":"assembly","workers":1,"ms":[38.173259,24.589644,39.339141,48.279125,26.785425,34.33419,25.081756,33.796935,22.716981,22.972445,30.831619,28.973397,30.68258,35.87612,27.290396,23.408132]},{"name":"combined","workers":1,"ms":[89.223396,88.202583,115.974494,115.234313,67.512899,93.681783,75.708935,64.44948,72.651306,70.058977,68.233394,80.045322,72.896824,80.603159,65.782298,77.355187]},{"name":"legacy_combined","workers":1,"ms":[514.721582,124.290661,150.783405,136.812741,143.689745,135.710299,111.817791,127.00509,198.369154,111.168452,140.070948,112.402963,106.825919,118.681979,112.864994,142.899215]},{"name":"assembly","workers":2,"ms":[12.817585,12.880008,12.631535,15.860402,13.6702,19.667282,23.31452,13.276657,15.934834,12.805777,12.855583,14.161131,11.320878,12.989784,17.905015,12.867119]},{"name":"combined","workers":2,"ms":[36.651088,36.596946,36.425228,36.859762,38.754458,42.181757,38.554918,61.053104,38.271656,37.100806,36.112456,32.323694,32.807703,38.445033,39.340408,31.654595]},{"name":"legacy_combined","workers":2,"ms":[65.895479,69.186181,50.518416,62.349604,73.077778,66.143393,68.086017,75.41378,76.39196,73.715129,58.259417,66.396404,70.591329,74.738802,73.888289,52.598201]},{"name":"assembly","workers":3,"ms":[9.252991,9.647174,9.14,12.885237,15.229796,8.515048,8.381417,9.540474,18.771181,10.448313,16.59563,9.112258,8.811685,43.602734,28.454165,35.141298]},{"name":"combined","workers":3,"ms":[26.407604,28.06349,28.132846,35.983592,32.041193,24.74054,24.220517,29.965124,48.741085,26.929991,51.182952,28.663095,27.001019,31.738142,115.33319,83.235843]},{"name":"legacy_combined","workers":3,"ms":[51.576425,47.476725,60.856207,64.549845,78.305069,49.980535,79.469174,52.664431,60.777192,53.447752,87.926054,60.351821,59.394507,172.275044,171.956646,84.786551]},{"name":"assembly","workers":4,"ms":[13.979852,9.188012,14.245487,10.356043,23.587831,8.302907,18.805476,6.527411,8.579384,7.773229,15.748443,12.112311,12.941746,15.383392,22.278047,21.058303]},{"name":"combined","workers":4,"ms":[23.995928,29.114426,22.536457,25.294153,23.278334,30.894376,25.916041,36.125163,22.922368,24.42899,26.783129,29.380494,37.60952,49.136988,63.354272,39.861886]},{"name":"legacy_combined","workers":4,"ms":[50.322471,57.202083,52.076041,51.341037,62.451036,84.323236,51.201757,43.76504,48.515522,66.97429,61.259434,76.519235,54.573805,75.90544,119.748042,64.559339]}],"training":[{"ready":1,"workers":1,"slots":1,"mean_ms":72.443165},{"ready":1,"workers":2,"slots":1,"mean_ms":38.446879},{"ready":1,"workers":3,"slots":1,"mean_ms":33.071608},{"ready":1,"workers":4,"slots":1,"mean_ms":29.997404},{"ready":2,"workers":1,"slots":1,"mean_ms":121.462757},{"ready":2,"workers":2,"slots":2,"mean_ms":70.791228},{"ready":2,"workers":4,"slots":1,"mean_ms":42.329973},{"ready":2,"workers":4,"slots":2,"mean_ms":40.144108},{"ready":4,"workers":1,"slots":1,"mean_ms":258.811059},{"ready":4,"workers":2,"slots":2,"mean_ms":152.367432},{"ready":4,"workers":3,"slots":3,"mean_ms":118.256089},{"ready":4,"workers":4,"slots":1,"mean_ms":105.10432},{"ready":4,"workers":4,"slots":2,"mean_ms":99.240193},{"ready":4,"workers":4,"slots":4,"mean_ms":102.177069}],"decisions":[{"ready":1,"status":"fixed_plan"},{"ready":2,"status":"inconclusive"},{"ready":4,"status":"fixed_plan"}],"queue":[{"ready":1,"policy":"adaptive","workers":4,"slots":1,"ms":[24.134855,30.539131,23.383513,23.107437,40.399922,25.128033,35.150563,19.590104,19.503904]},{"ready":1,"policy":"one_per_job","workers":1,"slots":1,"ms":[68.185476,64.795341,55.954217,56.104844,81.846602,52.874324,63.260231,63.785402,54.719885]},{"ready":1,"policy":"all_on_one","workers":4,"slots":1,"ms":[34.424183,20.108956,21.512042,25.110847,29.950869,20.49641,20.806879,20.812176,19.553298]},{"ready":2,"policy":"adaptive","workers":4,"slots":2,"ms":[41.016518,71.078725,37.724935,40.777868,38.7298,39.57243,44.421525,42.866617,51.43916]},{"ready":2,"policy":"one_per_job","workers":2,"slots":2,"ms":[63.938685,66.864261,62.184632,70.496713,65.850698,60.52552,73.054108,71.812436,81.556025]},{"ready":2,"policy":"all_on_one","workers":4,"slots":1,"ms":[31.973749,38.79315,37.644313,37.897155,42.613676,40.648223,38.65725,41.569852,47.153585]},{"ready":4,"policy":"adaptive","workers":4,"slots":4,"ms":[83.727984,79.662665,90.448366,104.562075,80.437823,78.004145,78.03474,86.602408,88.510925]},{"ready":4,"policy":"one_per_job","workers":4,"slots":4,"ms":[93.894832,87.458448,87.530016,80.901413,90.095093,78.737189,80.100464,77.169635,81.324725]},{"ready":4,"policy":"all_on_one","workers":4,"slots":1,"ms":[86.191764,132.818255,108.536091,93.072117,93.441378,77.111108,77.909612,81.039621,86.680135]}]}];
+function showExample(i){
+ ++token;
+ el('filename').textContent='Bundled Linux run · step '+examples[i].step+' · drop your Mac result here';
+ el('error').textContent='';
+ render(examples[i]);
+ el('output').hidden=false;
+}
+el('a').onclick=()=>showExample(0);
+el('b').onclick=()=>showExample(1);
+showExample(0);
+</script></html>

@@ -1,0 +1,6 @@
+__pycache__/
+*.o
+*.a
+*.so
+g025.bin
+Osprey-M5216-*.json

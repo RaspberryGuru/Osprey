@@ -1,0 +1,93 @@
+Osprey M5.21.2–6  |  OpenFOAM reference generation
+
+Linux x86-64. OpenFOAM v1912 patch 200626, LSB, label=32, scalar=64.
+Original powered g025x2945 M5.18.3 ten case, half-span, 446,280 cells.
+U = 15 m/s, angle of attack 2 deg, prescribed disk acceleration.
+The original time 240 and mesh were copied to separate working directories.
+A serial SIMPLE continuation supplied time 245 using the original powered
+solver. Blood was not part of this continuation. Clock times below include
+startup and output on a shared host. They do not measure any speedup.
+
+Reproduction on Linux requires the original case, solver and v1912 installation.
+A separate trusted source case with the same layout can use new absolute paths.
+The command below records the paths on the validation machine. Allow 2 GiB
+of disk space. Use a destination directory that does not yet exist.
+
+export WM_PROJECT_DIR=/tmp/foam3/usr/share/openfoam WM_PROJECT_VERSION=v1912
+export FOAM_ETC=$WM_PROJECT_DIR/etc
+export LD_LIBRARY_PATH=/tmp/foam3/usr/lib:/tmp/foam3/usr/lib/dummy
+export PATH=/tmp/foam3/usr/bin:$PATH
+sh tools/reference.sh /tmp/m5183/ten/case /tmp/m5183foam-verify /tmp/codex-swift/osprey5216/checkrun
+
+Gradient vectors and tensors came directly from OpenFOAM postProcess. The
+scheme is cellLimited Gauss linear 1. The assembled convection reference uses
+the same bounded Gauss upwind rule as div(phi,U) in the supplied fvSchemes.
+The v1912 div function object takes a single field. The validation script
+selects internal upstream U from undirected owner/neighbour lists in NumPy.
+OpenFOAM surfaceInterpolate supplies only the uncoupled boundary values.
+OpenFOAM integrates the divergence of each component of phi*Uface and the
+divergence of phi. NumPy subtracts U*div(phi) to apply the bounded correction.
+This checks the assembled operator action, not each coefficient independently.
+The resulting div240.bin and div245.bin are C-order float64 little-endian
+arrays [446280,3] in m/s². The int versions multiply each row by cell volume.
+
+Both cases use far fixedValue on incoming and outgoing flow. The outlet
+uses zeroGradient. Its 288 faces all had positive flux in these snapshots.
+Mid and body face fluxes were zero. A repeat run yielded byte-identical
+U, p, phi, C, V, grad(U) and grad(p) files at both steps.
+
+Native continuation logs
+Disk acceleration integral (m4/s2) = (3.46241576317 -4.72676523595e-15 1.05815663165e-14)
+Time = 241
+ExecutionTime = 5.83 s  ClockTime = 6 s
+Time = 242
+ExecutionTime = 8.44 s  ClockTime = 9 s
+Time = 243
+ExecutionTime = 11.02 s  ClockTime = 11 s
+Time = 244
+ExecutionTime = 14.6 s  ClockTime = 15 s
+Time = 245
+ExecutionTime = 18.32 s  ClockTime = 19 s
+
+OpenFOAM half-domain body forces and moments at step 245, in Cartesian
+coordinates about (0.0856045115, 0, -0.0952422513) m. Parentheses list
+total, pressure and viscous contributions in that order. No propeller reaction.
+Force (N)
+245                 	(3.825193553116e+00 -3.445842919792e-01 2.263821007744e+01)	(3.389407613815e+00 -3.503021769244e-01 2.265152940331e+01)	(4.357859393011e-01 5.717884945250e-03 -1.331932586882e-02)
+Moment (N m)
+245                 	(8.682117068116e+00 3.228903436754e-02 -9.292641422601e-01)	(8.686881938722e+00 1.651072399831e-02 -8.031686524359e-01)	(-4.764870606262e-03 1.577831036923e-02 -1.260954898241e-01)
+
+Boundary checks and reference vector norms
+240 far inflow, outflow, zero 834 595 587 outlet inflow 0 minimum 0.8971597452852077
+240 bounded convection per volume L2 [749226.93303043 366087.81310432 676248.67515887]
+245 far inflow, outflow, zero 834 595 587 outlet inflow 0 minimum 0.8971632734043498
+245 bounded convection per volume L2 [757473.88215474 366852.98928488 677226.55438054]
+
+SHA-256 of tools, original fields and reference files
+d216ca807c24dd1e01789e05038e6d8a022e93d457a0eccca206bc3d420be9a9  /tmp/foam3/usr/bin/postProcess
+c813bc794f1e59aeda92cc24044e8f35568d395f956ab3a6af4b8f7214f097e8  /tmp/foam3/usr/lib/libfiniteVolume.so
+3372426c5e3a71e6e0b4341bcf9668bb324e44157b98f1e53b22f8bd1502be08  /tmp/m5183foam-verify
+fe9690b4d82412931ab54fa67e34d6d63f2ec8f59327b79ac6011276ba3672af  case/constant/polyMesh/points
+082ac724974ac0f34666607385cbef89ba1f6dfca2a85862483e0f8a882f881c  case/constant/polyMesh/faces
+e2c38edbad1582658883f10d3e9010251509edfd6d0f3653e7a225e7fcde0395  case/constant/polyMesh/owner
+4e4cf2bacfdc17f9004243f80c07d8c357de087eb6634d71c595c727debbdd28  case/constant/polyMesh/neighbour
+df5d16114c19533da0d8b846cbec1e46f6ffbc7413ac49d786b10f2fd996e494  case/constant/diskAcceleration
+ae7b1a18767f049dd458bf189fc212e8a35f561eab6dd7b2f9db0bc7038c8b4a  case/system/fvSchemes
+6fabec55254e22835b64f743e654373405a860404b72e6f6436294ed674661a1  case/240/U
+a617207a9967d706d5b7ba4d82e20ce3a383e74a9b139639b516402893363047  case/240/p
+74d8e9ce4d1a798c2a847a4273e9fea3f5d787aa2d524785bdbafa37526c5050  case/240/phi
+c2cd74206465926a7ba0ef441c3ac84a632bad9310b9677fcf26c86612fd81d0  case/240/V
+419546ab439468a8a72d5344944f5d8f1db94deb9c27a0588a35dc2765296cc1  case/240/C
+fddb66f86eaa1159bdef9800b512271f474627c9b51ab3f6d2795cb39d765bbe  case/240/grad(U)
+97e3e03ce9069c5d395f5bab46896471645beaade97893317118b7cd81b4a2c9  case/240/grad(p)
+a8e23787f72745a228e6bdcc972181e3acc2c470d69c816007abec20dc464970  second/245/U
+b786207f23f53304e2b1ca7aba202b3d3ae6d72202cd279555d220c29a58e4b2  second/245/p
+b124c967001bb34df3da18d280e418ad635a0cc4aa5c5818eede639a3f683de0  second/245/phi
+2ce589ac1c48bffafd285f32850b494e8eca54431dca378227e2f822bec7347d  second/245/V
+f22878301dac7170c2f4fe40c11c8f29e40880edf808af56160709300b7acd82  second/245/C
+e5d3fea71255b3b042631ab66e4d9ed674a1297f5d97863b658b60cdbffe9368  second/245/grad(U)
+3525c1c79a2aa62db43c455b537a355fe40ee961883c7b9090605b6d36990fb0  second/245/grad(p)
+0d86a1d8e3b998a7197ec15fb2fe7aa07784944b6636d65570f7b6a65f4dd3e4  div240.bin
+b263f8e2f71bd7807503edf6217f82c1c6e206ca89809ec1cc8417b62e05038c  div245.bin
+77f543cadffeb53d1c85ad30441241795b1179f72f442b00e8f50a74c6ede057  int240.bin
+abefd19566f444e17db52801c30162710072084b8b3786e802109650b7ec7546  int245.bin
