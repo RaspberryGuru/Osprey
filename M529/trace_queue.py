@@ -9,7 +9,7 @@ from native import adapter
 from queue_profile import ProfileLane
 
 
-def open_lane(software, host_only):
+def open_lane(software, host_only, lane_type=None):
     a = adapter(software)
     info = dict(a.info)
     feature = "timestamp-query"
@@ -39,7 +39,7 @@ def open_lane(software, host_only):
     source = SimpleNamespace(
         info=info, d=d, q=d.queue, pipelines={}, encoder_lock=Lock(), serial=0, period=period
     )
-    lane = TraceLane(source=source)
+    lane = (lane_type or TraceLane)(source=source)
     return lane, dict(period_ns=period, reason=reason, advertised=feature in a.features)
 
 

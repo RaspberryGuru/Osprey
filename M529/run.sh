@@ -45,6 +45,12 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
 export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Apple Command Line Tools may provide only 3.9. Prefer installed Python.
 py=
+extra=
+check='import wgpu,numpy,psutil; assert wgpu.__version__=="0.31.1"'
+if [ "${1:-}" = calibrate531 ]; then
+    extra='scipy>=1.11,<2'
+    check="$check; import scipy"
+fi
 for candidate in python3 python3.13 python3.12 python3.11; do
     if "$candidate" -c 'import sys; assert (3,11)<=sys.version_info[:2]<=(3,14)' 2>/dev/null; then
         py=$(command -v "$candidate")
@@ -63,12 +69,12 @@ if [ -z "$py" ]; then
     uv="$work/uv-aarch64-apple-darwin/uv"
     "$uv" --no-config venv --managed-python --python 3.12 "$work/venv"
     py="$work/venv/bin/python"
-    "$uv" --no-config pip install --python "$py" --only-binary :all: 'numpy>=1.26,<3' 'wgpu==0.31.1' 'psutil>=6,<8'
-elif ! "$py" -c 'import wgpu,numpy,psutil; assert wgpu.__version__=="0.31.1"' 2>/dev/null; then
+    "$uv" --no-config pip install --python "$py" --only-binary :all: 'numpy>=1.26,<3' 'wgpu==0.31.1' 'psutil>=6,<8' $extra
+elif ! "$py" -c "$check" 2>/dev/null; then
     echo 'Installing NumPy, psutil and native WebGPU in a temporary environment.'
     "$py" -m venv "$work/venv"
     py="$work/venv/bin/python"
-    "$py" -m pip install --only-binary=:all: 'numpy>=1.26,<3' 'wgpu==0.31.1' 'psutil>=6,<8'
+    "$py" -m pip install --only-binary=:all: 'numpy>=1.26,<3' 'wgpu==0.31.1' 'psutil>=6,<8' $extra
 fi
 if [ "$os" = Darwin ]; then
     "$py" -c 'import platform; assert platform.machine()=="arm64"' || fail 'Use a native arm64 Python.'
@@ -76,6 +82,11 @@ fi
 echo 'Building Blood FP32 and parallel transport kernels.'
 "$py" -B ../M527/bindings.py "$work/kernels.$ext" ../M527/*.blood ../M528/graph.blood
 entry=benchmark.py
+if [ "${1:-}" = calibrate531 ]; then
+    shift
+    "$py" -B ../M531/study.py "$work/kernels.$ext" "$@"
+    exit 0
+fi
 if [ "${1:-}" = compare ]; then
     entry=compare.py
     shift
