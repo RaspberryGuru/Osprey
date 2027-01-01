@@ -1,0 +1,106 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Osprey / Evolution</title><style>
+*{box-sizing:border-box}body{margin:0;color:#dae9ee;background:#08131e;font:14px/1.55 system-ui}main{max-width:1490px;margin:auto;padding:24px}header,.bar,.strip{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:29px;margin:6px 0;letter-spacing:-1px}small,.sub{color:#93adbf}strong,.green,a{color:#6fe4ce}strong{font:600 12px monospace;letter-spacing:2px}select,button{background:#142837;border:1px solid #365064;padding:8px;border-radius:7px;color:#d2e6ee;font:inherit}button,select,tr[data-id]{cursor:pointer}article{margin-top:18px;border-radius:14px;background:#0f202f;border:1px solid #263b4f;overflow:hidden}.bar{padding:13px 16px}.strip{background:#13293a;justify-content:space-around;padding:13px}.strip b{display:block;font:500 19px monospace}#scene{height:clamp(320px,49vh,630px);background:radial-gradient(#193345,#0c1926);touch-action:none;position:relative}#scene canvas{display:block}#note{position:absolute;left:15px;bottom:10px;pointer-events:none}#stage{font-family:monospace;color:#a2cdde}table{border-collapse:collapse;width:100%;text-align:right;font:13px ui-monospace,monospace;white-space:nowrap}td,th{padding:11px;border-bottom:1px solid #253b4b}th,td:first-child{text-align:left;color:#acc2cd}tr[data-id]:hover,.chosen{background:#224558}#history{height:39px;display:flex;align-items:end;gap:3px;flex:1;max-width:330px}#history i{display:block;background:#61dbc3;width:12px}details{padding:12px 18px;overflow-wrap:anywhere}pre{white-space:pre-wrap;max-height:350px;overflow:auto}#legend{display:inline-block;width:135px;height:8px;background:linear-gradient(90deg,#3677ff,#43dfdc,#fad967,#ff5a36)}summary{cursor:pointer}#name{font-size:18px;margin-right:auto}.scroll{overflow:auto}#reason{padding:10px 16px;color:#e9c283}a{margin-right:10px} @media(max-width:720px){main{padding:10px}.bar{gap:7px}}
+</style>
+<main><header><div><strong>OSPREY &nbsp; / &nbsp; M5.35</strong><h1>Overnight evolution</h1></div><div id="history"></div><select id="generation" aria-label="Generation"></select></header>
+<div id="stage">Connecting to the campaign…</div>
+<article><div class="bar"><b id="name">Awaiting first candidate</b><select id="mode"><option>Pressure</option><option>Particles</option><option>Geometry</option></select><select id="zone"><option>All regions</option></select><button id="reset">Reset view</button></div>
+<div id="scene"><span id="note"></span></div>
+<div class="bar sub"><span id="min">Cp −1.5</span><span id="legend"></span><span id="max">+1.0</span> · Drag to orbit · Wheel to zoom · Mirrored steady half-domain</div>
+<div class="strip" id="stats"></div><div id="reason"></div><details><summary>Geometry, ancestry and operating point</summary><pre id="params"></pre></details>
+</article><article><div class="bar"><b>Selection</b><span id="count"></span> <small>Provisional scores and HOLD results are excluded from the elite pool.</small></div>
+<div class="scroll"><table><thead><tr><th>Aircraft</th><th>Role</th><th>Stage</th><th>Score</th><th>Support</th><th>Reserve</th><th>Efficiency</th><th>Pack W</th><th>Span</th><th>Foil</th><th>Pod</th><th>Status</th></tr></thead><tbody id="rows"></tbody></table></div></article>
+<article><div class="bar"><b>Local refinement</b><span class="sub">Slope in points per unit · hypothesis until retested</span></div><div id="slopes"></div></article>
+<p class="sub">Exploratory CFD at 15 m/s · Estimated pack load under the 585 KV scenario · No flight qualification. Trails sample local velocity in the computed steady field. Interpolation near walls can cross thin surfaces.</p></main>
+<script src="three.js"></script><script>
+const $=s=>document.getElementById(s),fetchData=async url=>{const r=await fetch(url);if(!r.ok)throw Error(url);return r.json()},scene=new THREE.Scene(),cam=new THREE.PerspectiveCamera(36,1,.01,35),box=$('scene')
+let renderer,yaw,pitch,dist,drag=null,air,foam,paths=[],dots,seq=0,rows=[],folder,id='',last=''
+try{renderer=new THREE.WebGLRenderer({alpha:true,antialias:true});box.append(renderer.domElement)}catch(e){$('note').textContent='WebGL unavailable. Rankings remain available.'}
+cam.up.set(0,0,1)
+function reset(){yaw=-2.4;pitch=.78;dist=3.15}reset();$('reset').onclick=reset
+box.onpointerdown=e=>{drag=e;box.setPointerCapture(e.pointerId)}
+box.onpointermove=e=>{if(drag){yaw-=(e.clientX-drag.clientX)*.008;pitch=Math.max(-1.53,Math.min(1.53,pitch+(e.clientY-drag.clientY)*.009));drag=e}}
+box.onpointerup=box.onpointercancel=()=>drag=null
+box.onwheel=e=>{e.preventDefault();dist=Math.max(.37,Math.min(8,dist*Math.exp(e.deltaY*.001)))}
+const palette=[0x3677ff,0x43dfdc,0xfad967,0xff5a36].map(c=>new THREE.Color(c))
+function color(t){t=Math.max(0,Math.min(2.999,t*3));let j=Math.floor(t);return palette[j].clone().lerp(palette[j+1],t-j)}
+function dispose(obj){if(obj){scene.remove(obj);obj.geometry.dispose();obj.material.dispose()}}
+function refresh(){
+ dispose(dots);dots=null
+ if(!air)return
+ let mode=$('mode').selectedIndex;air.material.vertexColors=mode===0;air.material.color.set(mode===0?0xffffff:mode===1?0x506375:0x99b4c6);air.material.needsUpdate=true
+ $('min').textContent=['Cp −1.5','0 m/s','Neutral surface'][mode];$('max').textContent=['+1.0','24 m/s',''][mode];$('legend').hidden=mode===2
+ if(mode!==1)return
+ paths=[]
+ for(let [z,line] of foam.lines){
+   if($('zone').selectedIndex&&$('zone').selectedIndex!==z+1)continue
+   let elapsed=[0]
+   for(let n=1;n<line.length;n++)elapsed.push(elapsed[n-1]+11/Math.max(.25,line[n-1][3]))
+   for(let sign of [-1,1])for(let j=0;j<6;j++)paths.push({line,sign,j,elapsed})
+ }
+ let geo=new THREE.BufferGeometry()
+ for(let k of ['position','color'])geo.setAttribute(k,new THREE.BufferAttribute(new Float32Array(paths.length*3),3))
+ dots=new THREE.Points(geo,new THREE.PointsMaterial({size:.026,vertexColors:true}));dots.frustumCulled=false;scene.add(dots)
+}
+$('zone').onchange=()=>{$('mode').selectedIndex=1;refresh()};$('mode').onchange=refresh
+function animate(t){
+ if(!renderer)return
+ requestAnimationFrame(animate)
+ if(document.hidden)return
+ let w=box.clientWidth,h=box.clientHeight
+ if(renderer.domElement.width!==w||renderer.domElement.height!==h){renderer.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()}
+ cam.position.set(.16+dist*Math.cos(pitch)*Math.cos(yaw),dist*Math.cos(pitch)*Math.sin(yaw),-.09+dist*Math.sin(pitch));cam.lookAt(.16,0,-.09)
+ if(dots){let a=dots.geometry.attributes
+ paths.forEach(({line,sign,j,elapsed},i)=>{
+    const end=elapsed.at(-1), u=(t*.021+end*j/6)%end
+    let lo=0,hi=line.length-1
+    while(hi>lo+1){let mid=(lo+hi)>>1;if(elapsed[mid]<=u)lo=mid;else hi=mid}
+    const f=(u-elapsed[lo])/(elapsed[hi]-elapsed[lo]), v=k=>line[lo][k]*(1-f)+line[hi][k]*f,c=color(v(3)/24)
+    a.position.setXYZ(i,v(0)/1000,sign*v(1)/1000,v(2)/1000);a.color.setXYZ(i,c.r,c.g,c.b)
+ })
+ a.position.needsUpdate=a.color.needsUpdate=true}
+ renderer.render(scene,cam)
+}
+requestAnimationFrame(animate)
+async function show(row){
+ if(!row)return
+ id=row.id;document.querySelectorAll('tr[data-id]').forEach(el=>el.classList.toggle('chosen',el.dataset.id===id))
+ $('name').textContent=id+'  /  '+row.stage;$('params').textContent=JSON.stringify(row,null,2)
+ $('reason').textContent=row.reasons.join(' · ')||'Eligible for parent selection'
+ $('stats').innerHTML=[['Score',row.score],['Drag N',row.drag],['Pack W',row.watts],['Body α°',row.alpha],['Elevator °',row.elevator],['N / disk',row.thrust]].map(([k,v])=>'<span>'+k+'<b>'+v.toFixed(2)+'</b></span>').join('')
+ const key=folder+id+row.stage
+ if(key===last)return
+ last=key;const token=++seq,dir=folder+'/c-'+id+'/'
+ dispose(air);air=null;dispose(dots);dots=null
+ try{
+ let [res,f]=await Promise.all([fetch(dir+'wall.bin'),fetchData(dir+'flow.json')]);if(!res.ok)throw Error()
+ let a=new Int16Array(await res.arrayBuffer());if(seq!==token)return
+ let p=new Float32Array(a.length/10*18),rgb=new Float32Array(p.length),n=0
+ for(let i=0;i<a.length;i+=10){let col=color((a[i+9]/1000+1.5)/2.5);for(let s of [-1,1])for(let k=0;k<9;k+=3){p[n]=a[i+k]/1e4;p[n+1]=a[i+k+1]*s/1e4;p[n+2]=a[i+k+2]/1e4;col.toArray(rgb,n);n+=3}}
+ let geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(p,3));geo.setAttribute('color',new THREE.BufferAttribute(rgb,3));geo.computeVertexNormals()
+ air=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({side:THREE.DoubleSide,roughness:.8}));scene.add(air);foam=f
+ let z=$('zone').selectedIndex;$('zone').replaceChildren(...['All regions',...f.zones].map(x=>new Option(x)));$('zone').selectedIndex=z
+ $('note').textContent=f.tag+' · iteration '+f.steps;refresh()
+ }catch(e){if(seq===token){$('note').textContent='No flow snapshot';last=''}}
+}
+scene.add(new THREE.AmbientLight(0xffffff,.45));let sun=new THREE.DirectionalLight(0xffffff,.58);sun.position.set(-2,2,5);scene.add(sun)
+async function update(){
+ try{
+ let x=await fetchData('index.json'),s=x.progress,g=$('generation'),cur=g.value
+ g.replaceChildren(...['Live',...x.complete.slice().reverse()].map(x=>new Option(x)));g.value=cur||'Live'
+ if(!s.generation&&x.complete.length&&g.value==='Live')g.value=x.complete.at(-1)
+ folder=g.value==='Live'?'gen-'+String(s.generation||1).padStart(3,'0'):g.value
+ let y=x.complete.includes(folder)?await fetchData(folder+'/summary.json'):s
+ $('stage').textContent=folder+'  /  '+(y.completed?'checkpoint saved':(s.phase||'starting')+'  '+(s.detail||''))+'  /  '+(y.failures||[]).length+' failures'
+ $('history').innerHTML=x.board.map(v=>'<i title="Generation '+v.generation+'" style="height:'+Math.min(100,Math.max(3,v.leader?.score||0))+'%"></i>').join('')
+ rows=(y.rows||[]).slice().sort((a,b)=>b.eligible-a.eligible||b.final-a.final||b.score-a.score)
+ $('count').textContent=rows.length+' candidates'
+ $('rows').innerHTML=rows.map(r=>'<tr data-id="'+r.id+'">'+[r.id,r.role,r.stage,...[r.score,r.support,r.reserve,r.efficiency,r.watts].map(n=>n.toFixed(2)),r.p.span,r.p.foil,r.p.podShape==='legacy'?r.p.duct:r.p.podShape,r.eligible?'Eligible':r.final?'HOLD':'Early'].map(k=>'<td>'+k+'</td>').join('')+'</tr>').join('')
+ Array.from($('rows').children).forEach((el,i)=>el.onclick=()=>show(rows[i]))
+ $('slopes').innerHTML=(y.recommendations||[]).map(a=>'<div class="bar"><strong>'+a.parameter+'</strong>'+a.anchor+' · '+(a.gradient==null?'':'slope '+a.gradient.toPrecision(3)+' · ')+a.samples.map(b=>b.value+' → '+b.score.toFixed(2)).join(' / ')+' · '+(a.use?'next '+a.next:'unresolved')+'</div>').join('')||'<div class="bar sub">Waiting for matched refinement trials.</div>'
+ if(rows.length)await show(rows.find(v=>v.id===id)||rows[0])
+ else{last='';seq++;dispose(air);dispose(dots);air=dots=null;$('name').textContent='Waiting for candidates';['note','stats','params','reason'].forEach(k=>$(k).textContent='')}
+ }catch(e){$('stage').textContent='Waiting for local server…'}
+}
+$('generation').onchange=update;update();setInterval(update,7000)
+</script></html>
