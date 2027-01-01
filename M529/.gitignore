@@ -1,0 +1,4 @@
+Osprey-M529-*.json*
+Osprey-M529-*.html
+__pycache__/
+.ruff_cache/
