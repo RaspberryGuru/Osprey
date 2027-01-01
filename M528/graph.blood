@@ -1,0 +1,56 @@
+namespace simple
+
+// Greedy independent sets in the original cell order. Each group can
+// update in place, provided adjacent groups are separate dispatches.
+@export("fv_paint")
+pub fn fv_paint(off: [i32], col: [i32], mut paint: [i32]) -> i32 {
+    if off.len() != paint.len()+1 { return -1 }
+    for i in 0..paint.len() {
+        let mask = 0u32
+        for e in off[i].to_u64()..off[i+1].to_u64() {
+            let j = col[e].to_u64()
+            if j<i { mask = mask | (1u32 << paint[j].to_u32()) }
+        }
+        let c = 0u32
+        while (mask & (1u32 << c)) != 0 {
+            c += 1
+            if c>=32 { return -2 }
+        }
+        paint[i] = c.to_i32()
+    }
+    1
+}
+
+// One independent row set. Workers share immutable inputs and receive
+// disjoint output slices. The host commits a colour only after its barrier.
+@export("fv_rows")
+pub fn fv_rows(dim: i32, residual: i32, mask: i32, ids: [i32],
+               off: [i32], col: [i32], edge: [i32], coeff: [f32],
+               diag: [f32], rhs: [f32], wall: [i32], x: [f32],
+               mut out: [f32]) -> i32 {
+    let d=dim.to_u64()
+    if d*ids.len()!=out.len() { return -1 }
+    for row in 0..ids.len() {
+        let i=ids[row].to_u64()
+        let sum: [f32;3]=[0.0f32;3]
+        if wall[i]==0 {
+            for t in off[i].to_u64()..off[i+1].to_u64() {
+                let c=coeff[edge[t].to_u64()]
+                let a=d*col[t].to_u64()
+                for j in 0..d { sum[j]+=c*x[a+j] }
+            }
+        }
+        for j in 0..d {
+            let k=i*d+j
+            let v=x[k]
+            if residual==1 {
+                v=0.0f32
+                if wall[i]==0 { v=std.f32.abs(rhs[k]+sum[j]-diag[k]*x[k]) }
+            } else if wall[i]==0 && (mask.to_u32() & (1u32 << j.to_u32())) != 0 {
+                v=(rhs[k]+sum[j])/diag[k]
+            }
+            out[d*row+j]=v
+        }
+    }
+    1
+}
