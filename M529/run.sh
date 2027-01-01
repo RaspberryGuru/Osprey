@@ -47,7 +47,7 @@ export PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 py=
 extra=
 check='import wgpu,numpy,psutil; assert wgpu.__version__=="0.31.1"'
-if [ "${1:-}" = calibrate531 ]; then
+if [ "${1:-}" = calibrate531 ] || [ "${1:-}" = calibrate532 ]; then
     extra='scipy>=1.11,<2'
     check="$check; import scipy"
 fi
@@ -82,6 +82,12 @@ fi
 echo 'Building Blood FP32 and parallel transport kernels.'
 "$py" -B ../M527/bindings.py "$work/kernels.$ext" ../M527/*.blood ../M528/graph.blood
 entry=benchmark.py
+if [ "${1:-}" = calibrate532 ]; then
+    shift
+    exec_entry=../M532/study532.py
+    "$py" -B "$exec_entry" "$work/kernels.$ext" "$@"
+    exit 0
+fi
 if [ "${1:-}" = calibrate531 ]; then
     shift
     "$py" -B ../M531/study.py "$work/kernels.$ext" "$@"
