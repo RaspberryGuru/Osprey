@@ -32,11 +32,11 @@ def disk(case, n):
 
 
 class Simple:
-    def __init__(self, lib, root, wave=True):
+    def __init__(self, lib, root, wave=True, *, mesh=None):
         case = root/'case'
         case_inputs.check(case)
         self.lib = lib
-        self.m = m = geometry.load(lib,case,wave=wave)
+        self.m = m = geometry.load(lib,case,wave=wave) if mesh is None else mesh
         n = m.n
         nv = n+m.nf-m.ni
         self.src = disk(case, n)

@@ -64,14 +64,18 @@ def wall_weights(sim):
 
 
 class Engine:
-    def __init__(self, g, sim, pool):
+    def __init__(self, g, sim, pool, connectivity=None):
         self.sim, self.g, self.pool = sim, g, pool
         self.pcg = None
         self.wall = pool.submit(wall_weights, sim)
         m = sim.m
         n, nf, ni = m.n, m.nf, m.ni
         nb = nf - ni
-        jobs = [pool.submit(fn, arg) for fn, arg in ((topology, m), (metrics, sim), (coloring, sim))]
+        if connectivity is None:
+            jobs = [pool.submit(fn, arg) for fn, arg in ((topology, m), (metrics, sim), (coloring, sim))]
+        else:
+            topology_job, colors_job = connectivity(sim, pool)
+            jobs = [topology_job, pool.submit(metrics, sim), colors_job]
         for job in jobs[:2]:
             for key, val in job.result().items():
                 g.buf(key, val)

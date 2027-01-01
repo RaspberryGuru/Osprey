@@ -82,6 +82,11 @@ fi
 echo 'Building Blood FP32 and parallel transport kernels.'
 "$py" -B ../M527/bindings.py "$work/kernels.$ext" ../M527/*.blood ../M528/graph.blood
 entry=benchmark.py
+if [ "${1:-}" = generation534 ]; then
+    shift
+    "$py" -B ../M534/generation.py "$work/kernels.$ext" "$@"
+    exit 0
+fi
 if [ "${1:-}" = calibrate533 ]; then
     shift
     "$py" -B ../M533/study533.py "$work/kernels.$ext" "$@"
