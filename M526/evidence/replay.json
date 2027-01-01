@@ -1,0 +1,90 @@
+{
+  "step": 1,
+  "fields": "unrelaxed kinematic pressure in m2/s2",
+  "loads": [
+    "lift_N",
+    "drag_N",
+    "pitch_Nm"
+  ],
+  "sha256": "b19ae3924d13fa57d919e7941fc3e70e9878a7a934d54d8eaffeaa7e47cda753",
+  "cases": {
+    "foam": {
+      "webgpuFieldSHA256": "ce9d45a8106d5e70b71fda087e80b0755beebdeb108487445e6244b96b37c3fe",
+      "hybridLoads": [
+        103.88165283203125,
+        57.32695007324219,
+        -12.849174499511719
+      ],
+      "continuity": 3.7667873584723566e-06,
+      "original": {
+        "openfoamResidual": 0.00678207326656,
+        "openfoamIterations": 8,
+        "pressureRelativeL2": 0.002399509186354016,
+        "openfoamLoads": [
+          103.69491543687786,
+          57.27955552641947,
+          -12.836192689886
+        ],
+        "hybridMinusOpenfoam": [
+          0.1867373951533864,
+          0.04739454682271571,
+          -0.012981809625719265
+        ]
+      },
+      "tight": {
+        "openfoamResidual": 6.09355789927e-08,
+        "openfoamIterations": 24,
+        "pressureRelativeL2": 1.4883023139536117e-05,
+        "openfoamLoads": [
+          103.88196543825609,
+          57.326944766918615,
+          -12.849225927726
+        ],
+        "hybridMinusOpenfoam": [
+          -0.0003126062248384187,
+          5.30632357254035e-06,
+          5.142821428094635e-05
+        ]
+      }
+    },
+    "off": {
+      "webgpuFieldSHA256": "64792f1c32509f47dd48b0a20b103eaf45ed801297d745502dd4c226717dd133",
+      "hybridLoads": [
+        103.80641174316406,
+        57.310874938964844,
+        -12.849663734436035
+      ],
+      "continuity": 3.726945578819141e-06,
+      "original": {
+        "openfoamResidual": 0.00738627912645,
+        "openfoamIterations": 8,
+        "pressureRelativeL2": 0.002380874509391814,
+        "openfoamLoads": [
+          103.62184542067085,
+          57.26384270691889,
+          -12.836747502476
+        ],
+        "hybridMinusOpenfoam": [
+          0.18456632249321103,
+          0.0470322320459573,
+          -0.012916231960035773
+        ]
+      },
+      "tight": {
+        "openfoamResidual": 6.54745113343e-08,
+        "openfoamIterations": 24,
+        "pressureRelativeL2": 1.4429797816351553e-05,
+        "openfoamLoads": [
+          103.80670628397232,
+          57.310871235462265,
+          -12.849712505554
+        ],
+        "hybridMinusOpenfoam": [
+          -0.0002945408082553058,
+          3.7035025783893616e-06,
+          4.877111796552924e-05
+        ]
+      }
+    }
+  }
+}
