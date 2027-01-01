@@ -1,0 +1,4 @@
+Package { name: "bridge", version: "0.1.0", ffi: Ffi {
+    symbols: ["pt_grad","pt_triad","pt_sum", "pt_dot", "pt_apply", "pt_pcg", "osprey_dispatch", "wgpuComputePassEncoderDispatchWorkgroups"],
+    common: Link { ld_flags: ["--allow-undefined"] }
+} }

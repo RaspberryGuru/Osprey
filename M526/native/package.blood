@@ -1,0 +1,3 @@
+Package { name: "simple", version: "0.1.0", ffi: Ffi {
+ symbols: ["pr_ground","pr_match","pr_coarsen","pr_factor","pr_down","pr_up","pr_direct","pr_residual","pr_direction","pr_update","mg_step","mg_check"]
+} }

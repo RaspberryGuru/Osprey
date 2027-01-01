@@ -1,0 +1,15 @@
+namespace bridge
+
+extern service Compute {
+    fn dispatch(pass: u64, x: u32, y: u32, z: u32) = "wgpuComputePassEncoderDispatchWorkgroups"
+}
+
+@export("osprey_dispatch")
+pub fn osprey_dispatch(pass: u64, count: u32) -> u32 {
+    if pass == 0 || count == 0 || count > 8388480 { return 0 }
+    let groups = (count + 127) / 128
+    provide { Compute } {
+        Compute.dispatch(pass, groups, 1, 1)
+    }
+    groups
+}
