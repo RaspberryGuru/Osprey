@@ -92,7 +92,7 @@ class Engine:
             x=n,
             mass=n,
             err=n,
-            mask=4,
+            mask=5,
             res=4 * n,
             aux=4 * n,
             blend=2 * (n + nb),
@@ -137,21 +137,43 @@ class Engine:
         g = self.g
         dim = 3 if field == "u" else 1
         residual = [self.op("residual", "off edge flow eq mask " + field + " res")] + self.sum
-        mask = np.array([1, 1, 1, dim], I)
+        mask = np.array([1, 1, 1, dim, 0], I)
         count = np.zeros(dim, I)
+        log = self.sgs[field] = dict(raw=[], checks=[], guarded_components=[])
         for j in range(9):
             g.write("mask", mask)
             g.run(pre + residual)
             err = g.read(self.res)[:dim]
             if not np.isfinite(err).all():
-                raise ArithmeticError(field + " residual")
+                raise ArithmeticError(field + " nonfinite residual at sweep " + str(j))
+            log["raw"].append(err.tolist())
             if j == 0:
                 tol = 0.1 * err
+                log["target"] = tol.tolist()
             mask[:dim] &= (err > tol).astype(I)
             if not mask[:dim].any():
                 break
+            # Test a representable update only for still-active components.
+            # This extra dispatch never writes the field or changes the RHS.
+            if j >= 3:
+                mask[4] = 1
+                g.write("mask", mask)
+                g.run(residual)
+                defect = g.read(self.res)[:dim]
+                mask[4] = 0
+                if not np.isfinite(defect).all() or np.any(defect >= 3.4e38):
+                    raise ArithmeticError(field + " invalid FP32 correction")
+                log["checks"].append(dict(sweep=j, guarded=defect.tolist()))
+                accepted = np.flatnonzero((mask[:dim] != 0) & (defect <= tol))
+                log["guarded_components"].extend(accepted.tolist())
+                mask[accepted] = 0
+                if not mask[:dim].any():
+                    break
             if j == 8:
-                raise ArithmeticError(field + " exceeded SGS cap")
+                raise ArithmeticError(
+                    f"{field} exceeded SGS cap, unresolved components {np.flatnonzero(mask[:dim]).tolist()}, "
+                    f"raw {err.tolist()}, guarded {defect.tolist()}, target {tol.tolist()}"
+                )
             count += mask[:dim]
             pre = self.sweeps[field]
         return count.tolist()
@@ -172,6 +194,7 @@ class Engine:
         def bound(q):
             return [k("repair", "off edge face " + q + " err"), k("bound", "err " + q)]
 
+        self.sgs = {}
         start = now()
         before = g.upload, g.download, g.submits
         counts = self.transport(
@@ -261,6 +284,7 @@ class Engine:
             profile=profile,
             loads=loads,
             sweeps=counts,
+            sgs=self.sgs,
             stages_s=dict(
                 momentum=a - start,
                 pressure=b - a,

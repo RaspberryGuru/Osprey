@@ -62,3 +62,19 @@ For 32 × 6 conditions, five minutes requires 1.56 s per condition at serial thr
 With Blood 0.0.28, its Clang toolchain, Python 3.11+ and Vulkan available, run `sh run.sh quick`. To explicitly permit a CPU software Vulkan adapter, add `--software`. A CPU adapter suppresses the device speed projection. With NumPy and wgpu installed, `python3 -m unittest -v test_native` tests the host layouts, cache dependencies and time model without launching a solver.
 
 [Workspace validation and force history](evidence/README.md)
+
+## FP32 transport convergence update
+
+The original SGS monitor can stall after a late restart when the hardware computes a fused multiply-subtract. Even if the next stored FP32 velocity would be identical, the product of the diagonal and that velocity can differ slightly from the right-hand side. Summing the absolute differences over 450,532 rows makes this visible.
+
+The default test is still a tenfold reduction of each component's initial L1 residual. If a component remains active after at least three symmetric sweeps, the solver also tests the representable update. For diagonal d, current value x and assembled row value v (including neighbour terms), the additional metric is
+
+```text
+raw     = |v - d x|
+move    = |d| |float32(v / d) - x|
+guarded = max(move, raw - 3 epsilon32 |v|, 0)
+```
+
+The sum of guarded values must meet the same target based on the original raw residual. This also bounds the residual beyond a small local FP32 allowance. The allowance is a numerical policy, not a proof of hardware rounding behaviour. A genuinely stalled row with a significant correction still causes HOLD at eight sweeps. All pressure, gradient and OpenFOAM gates are unchanged.
+
+The JSON records raw per-sweep totals, targets, additional checks and any components accepted by that check. Component indices 0, 1 and 2 correspond to x, y and z for velocity. An arithmetic failure includes the exact step and partial trace under `resident.failed_step` and `resident.failed_sgs`. To keep a previous report, run `sh run.sh quick --out Osprey-M528-retest.json`. Run the live shader regressions with `OSPREY_GPU_TEST=1 python3 -m unittest -v test_native test_sgs` in a Python environment with the dependencies installed. The continuous trace in evidence predates this update.

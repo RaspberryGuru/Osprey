@@ -25,6 +25,24 @@ fn main(@builtin(global_invocation_id) gid:vec3u){
     }
     for(var j=0u;j<dim;j++){
         let v=a[j]+eq[i].rhs[j];
-        res[i][j]=abs(v-eq[i].diag[j]*q[dim*i+j]);
+        let d=eq[i].diag[j];
+        let x=q[dim*i+j];
+        let raw=abs(v-d*x);
+        var value=raw;
+        if mask[4]!=0u {
+            // Same quotient as sweep.wgsl. A fused v-d*x can be nonzero
+            // even at a representable fixed point of the FP32 iteration.
+            let proposal=v/d;
+            // Compare stored FP32 bits before allowing a multiply-subtract
+            // contraction to introduce a spurious sub-ULP correction.
+            let same=bitcast<u32>(proposal)==bitcast<u32>(x);
+            let correction=select(abs(d)*abs(proposal-x),0.,same);
+            let slack=(3.*1.1920928955078125e-7)*abs(v);
+            value=max(correction,max(0.,raw-slack));
+            if !(d>0. && d<3.4e38 && correction<3.4e38) {
+                value=3.4e38;
+            }
+        }
+        res[i][j]=value;
     }
 }

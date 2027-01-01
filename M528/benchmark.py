@@ -157,7 +157,12 @@ def run(args, report, path, root, pool):
                 g.q.on_submitted_work_done_sync()
                 print("Restored step 240 · separate four-step sample")
             check = i in (CHECKS if full else {1, 4, 241, 244})
-            row = engine.step(check)
+            try:
+                row = engine.step(check)
+            except ArithmeticError as exc:
+                report["resident"]["failed_step"] = i
+                report["resident"]["failed_sgs"] = engine.sgs
+                raise ArithmeticError(f"step {i} · {exc}") from exc
             row.update(step=i)
             if check:
                 t = now()
@@ -168,6 +173,11 @@ def run(args, report, path, root, pool):
                 row["audit_s"] += now() - t
                 row["download_bytes"] += g.download - n
             rows.append(row)
+            for field, log in row["sgs"].items():
+                if log["guarded_components"]:
+                    print(
+                        f"  Step {i} · FP32 correction check passed for {field} components {log['guarded_components']}"
+                    )
             p = row["pressure"]
             l, d, m = row["loads"][:3]
             print(
@@ -230,6 +240,7 @@ def main():
         parser.error("--out must name a JSON file")
     report = dict(
         test="Osprey M5.28",
+        revision="5.28.1-sgs",
         mode=args.mode,
         status="INCOMPLETE",
         workers=args.workers,
