@@ -25,10 +25,13 @@ class ProfileLane(Lane):
         self.calls[name] += 1
         return now()
 
+    def begin_pass(self, enc):
+        return enc.begin_compute_pass()
+
     def submit_compute(self, ops):
         t = now()
         enc = self.d.create_command_encoder()
-        p = enc.begin_compute_pass()
+        p = self.begin_pass(enc)
         t = self.mark("create", t)
         for pipeline, group, count in ops:
             p.set_pipeline(pipeline)

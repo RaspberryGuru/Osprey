@@ -1,3 +1,36 @@
+# Osprey M5.30 • Compute queue and step timing
+
+This diagnostic investigates the long two-worker submission times and the abrupt change near step 180 on the M1 Pro. It reuses the M5.28 and M5.29.7 numerical drivers. The original benchmark and comparison commands remain available below.
+
+From the root of the Osprey checkout on `m5242-pillow-talk` run
+
+```sh
+git pull --ff-only
+cd M529
+sh run.sh profile full --sensors
+open Osprey-M530-profile-full.html
+```
+
+Share **Osprey-M530-profile-full.json**. The HTML is an offline summary. Pin the power source, Low Power Mode setting and other workloads for the duration. No privileged access is needed. This is a standalone replay of the G025 benchmark with live solver decisions. It leaves campaign state alone.
+
+| Mode | Queue profile on M5.28 | Repeated window on M5.29.7 |
+|---|---|---|
+| `profile smoke` | 1 step per case | 241–242, two trials |
+| `profile quick` | 4 steps per case | 241–244, four trials |
+| `profile full` | 4 steps per case, forward and reverse order | 161–200, four trials plus two host controls if GPU timing is available |
+
+**Queue profile.** Run identical restart inputs with one and two workers under the original driver. Record each explicit compute submission's elapsed time and calling thread CPU time, nearby reads on the other thread, stage name, work count and timestamp duration when supported. The reported time per step is the sum across submissions divided by worker-steps. Combined throughput uses overlapping wall time. A submission that takes a long time while consuming little thread CPU is consistent with blocking or descheduling. Time overlapping a peer's read is descriptive. It cannot identify a particular driver lock. A blocking read includes any hidden copy commands that WebGPU submits internally.
+
+**Repeated window.** Full mode advances M5.28 from uniform inflow, captures the live state after step 160 and builds a reference through 200. Each new trial restores those fields and reruns M5.29.7. The trials alternate progress writing off, on, on, off. The write after step 180 serializes a representative JSON file to temporary storage and atomically replaces it. The payload and filesystem are controlled approximations of the previous benchmark. Serialization and file replacement are timed separately from the solver. Full mode adds on and off controls without GPU timestamps when the timestamp feature is available. Compare the same step numbers across repeats as well as the within-trial change. The reports themselves are saved between trials.
+
+**Device time.** Use native WebGPU timestamp pairs at compute pass boundaries when supported, with the queue tick period obtained from the pinned wgpu-native library. Query buffers are resolved once after each trial, outside its wall timer. Host times include useful GPU work and can overlap GPU intervals. Timestamping itself can perturb scheduling. Invalid GPU timings are flagged and omitted. Use `--host-only` to disable queries or recover from a timestamp feature failure. Use `--single` to omit the second worker. The memory guard can skip the paired case.
+
+**System counters.** Optional `--sensors` samples the numeric counters exposed by macOS through ioreg and pmset roughly once a second. Only selected utilization, temperature, power, clock and speed limit readings are recorded with host timestamps. No raw dumps are saved. Availability varies by hardware and macOS. Absent counters cannot disprove throttling. Sampling adds background activity, so omit this flag for a control run.
+
+**Checks.** The preflight uses the M5.28 OpenFOAM and Blood sample checks. Each measured worker step must match the corresponding control on loads, continuity, convergence decisions and guard usage. `PROFILE_OK` means the requested trials passed, including any indicated host-only fallback. `PARTIAL` indicates a skipped width or invalid timestamp sample. `HOLD` preserves the last available JSON diagnostics. The benchmark makes no changes to the CFD algorithms. Linux functional tests use `sh run.sh profile smoke --software`. Software Vulkan timing cannot establish Metal performance.
+
+---
+
 # Osprey M5.29.4–7 • Live solver comparison on Apple Silicon
 
 This benchmark compares the original M5.28.1 driver with M5.29.7 on the same prewarmed WebGPU device. It keeps the equations, mesh, solver limits and force reductions from M528. Every convergence decision uses current field data. There is no recorded decision replay in this comparison.

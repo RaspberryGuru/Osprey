@@ -2,3 +2,5 @@ Osprey-M529-*.json*
 Osprey-M529-*.html
 __pycache__/
 .ruff_cache/
+Osprey-M530-*.json*
+Osprey-M530-*.html

@@ -79,5 +79,8 @@ entry=benchmark.py
 if [ "${1:-}" = compare ]; then
     entry=compare.py
     shift
+elif [ "${1:-}" = profile ]; then
+    entry=critical.py
+    shift
 fi
 "$py" -B "$entry" "$work/kernels.$ext" "$@"
