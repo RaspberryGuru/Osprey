@@ -1,0 +1,194 @@
+namespace simple
+
+// Cell-limited Gauss gradient. Subtracting the cell value before summation
+// preserves a constant state exactly even on quantized, nonplanar faces.
+@export("fv_gradient")
+pub fn fv_gradient(dim: i32, own: [i32], nei: [i32], face: [f32], cell: [f32],
+                   x: [f32], mut g: [f32], mut tmp: [f32]) -> i32 {
+    let n = cell.len()/5
+    let d = dim.to_u64()
+    let ni = nei.len()
+    if x.len() != (n+own.len()-ni)*d || g.len()!=3*n*d || tmp.len()!=3*n*d { return -1 }
+    for k in 0..g.len() { g[k]=0.0f32 }
+    for k in 0..n*d { tmp[k*3]=0.0f32; tmp[k*3+1]=0.0f32; tmp[k*3+2]=1.0f32 }
+    for f in 0..own.len() {
+        let a = own[f].to_u64()*d
+        let b = 0u64
+        let w = 0.0f32
+        let s = f*12
+        if f < ni { b=nei[f].to_u64()*d; w=face[s+7] } else { b=(n+f-ni)*d }
+        for j in 0..d {
+            let diff=x[b+j]-x[a+j]
+            let i=3*(a+j)
+            if diff<tmp[i] { tmp[i]=diff }
+            if diff>tmp[i+1] { tmp[i+1]=diff }
+            let v=diff*(1.0f32-w)
+            g[i]=g[i]+v*face[s]
+            g[i+1]=g[i+1]+v*face[s+1]
+            g[i+2]=g[i+2]+v*face[s+2]
+            if f<ni {
+                let l=3*(b+j)
+                if -diff<tmp[l] { tmp[l]= -diff }
+                if -diff>tmp[l+1] { tmp[l+1]= -diff }
+                let z=diff*w
+                g[l]=g[l]+z*face[s]
+                g[l+1]=g[l+1]+z*face[s+1]
+                g[l+2]=g[l+2]+z*face[s+2]
+            }
+        }
+    }
+    for i in 0..n {
+        let r=1.0f32/cell[5*i+3]
+        for j in 0..3*d { let k=3*d*i+j; g[k]=g[k]*r }
+    }
+    for f in 0..own.len() {
+        let s=12*f+4
+        for side in 0..2 {
+            let c=own[f].to_u64()
+            if side==1 { if f>=ni { break }; c=nei[f].to_u64() }
+            let u=face[s]-cell[5*c]
+            let v=face[s+1]-cell[5*c+1]
+            let w=face[s+2]-cell[5*c+2]
+            for j in 0..d {
+                let k=3*(c*d+j)
+                let delta=u*g[k]+v*g[k+1]+w*g[k+2]
+                if delta>tmp[k+1] {
+                    let r=tmp[k+1]/delta
+                    if r<tmp[k+2] { tmp[k+2]=r }
+                } else if delta<tmp[k] {
+                    let r=tmp[k]/delta
+                    if r<tmp[k+2] { tmp[k+2]=r }
+                }
+            }
+        }
+    }
+    for k in 0..n*d {
+        let i=3*k
+        let r=tmp[i+2]
+        g[i]=g[i]*r
+        g[i+1]=g[i+1]*r
+        g[i+2]=g[i+2]*r
+    }
+    1
+}
+
+// Oriented matrix slots 2*f and 2*f+1 carry positive off-diagonal magnitudes.
+@export("fv_index")
+pub fn fv_index(own: [i32], nei: [i32], mut off: [i32], mut col: [i32],
+                mut edge: [i32], mut cursor: [i32]) -> i32 {
+    for i in 0..off.len() { off[i]=0 }
+    for f in 0..nei.len() {
+        let i=own[f].to_u64()
+        let j=nei[f].to_u64()
+        off[i+1]=off[i+1]+1
+        off[j+1]=off[j+1]+1
+    }
+    for i in 0..cursor.len() { off[i+1]=off[i+1]+off[i]; cursor[i]=off[i] }
+    for f in 0..nei.len() {
+        let i=own[f].to_u64()
+        let j=nei[f].to_u64()
+        let a=cursor[i].to_u64()
+        let b=cursor[j].to_u64()
+        col[a]=nei[f]; col[b]=own[f]
+        edge[a]=(2*f).to_i32(); edge[b]=(2*f+1).to_i32()
+        cursor[i]=cursor[i]+1; cursor[j]=cursor[j]+1
+    }
+    1
+}
+
+// Uncoupled steady transport. Bounded upwind = div(phi*x) - x*div(phi).
+@export("fv_scalar")
+pub fn fv_scalar(own: [i32], nei: [i32], patch: [i32], face: [f32], field: [f32],
+                 grad: [f32], diff: [f32], phi: [f32], relax: f32,
+                 mut diag: [f32], mut rhs: [f32], mut coeff: [f32], mut off: [f32]) -> i32 {
+    let n=diag.len()
+    for i in 0..n { off[i]=0.0f32 }
+    for f in 0..nei.len() {
+        let a=own[f].to_u64()
+        let b=nei[f].to_u64()
+        let s=f*12
+        let w=face[s+7]
+        let r=1.0f32-w
+        let base=(w*diff[a]+r*diff[b])*face[s+3]
+        let conduct=base*face[s+8]
+        let x=conduct+std.f32.max(0.0f32,-phi[f])
+        let y=conduct+std.f32.max(0.0f32,phi[f])
+        coeff[2*f]=x; coeff[2*f+1]=y
+        off[a]+=x; off[b]+=y
+        diag[a]=diag[a]+x
+        diag[b]=diag[b]+y
+        let da=face[s+8]*std.f32.abs(field[b]-field[a])
+        let corr=0.0f32
+        for j in 0..3 {
+            corr=corr+face[s+9+j]*(w*grad[3*a+j]+r*grad[3*b+j])
+        }
+        let flux=base*std.f32.max(-da,std.f32.min(da,corr))
+        rhs[a]=rhs[a]+flux; rhs[b]=rhs[b]-flux
+    }
+    for f in nei.len()..own.len() {
+        if patch[f]==2 {
+            let a=own[f].to_u64()
+            let j=n+f-nei.len()
+            let c=diff[j]*face[12*f+3]*face[12*f+8]-phi[f]
+            diag[a]=diag[a]+c; rhs[a]=rhs[a]+c*field[j]
+        }
+    }
+    for i in 0..n {
+        let x=std.f32.max(std.f32.abs(diag[i]),off[i])/relax
+        rhs[i]=rhs[i]+(x-diag[i])*field[i]
+        diag[i]=x
+    }
+    1
+}
+
+@inline(always)
+priv fn fv_sum(i: u64, d: u64, j: u64, off: [i32], col: [i32], edge: [i32],
+               coeff: [f32], field: [f32]) -> f32 {
+    let a=0.0f32
+    for k in off[i].to_u64()..off[i+1].to_u64() {
+        a=a+coeff[edge[k].to_u64()]*field[col[k].to_u64()*d+j]
+    }
+    a
+}
+
+// Symmetric GS on a scalar or the three momentum components. Per-component
+// L1 residuals use block reductions. Fixed omega rows are excluded.
+@export("fv_sgs")
+pub fn fv_sgs(dim: i32, off: [i32], col: [i32], edge: [i32], coeff: [f32],
+              diag: [f32], rhs: [f32], fixed: [i32], mut field: [f32],
+              mut count: [i32]) -> i32 {
+    let n=off.len()-1
+    let d=dim.to_u64()
+    if d* n != diag.len() || d*n != rhs.len() || count.len()!=d { return -1 }
+    for j in 0..d {
+        let target=0.0f32
+        for sweep in 0..9 {
+            let res=0.0f32
+            let part=0.0f32
+            for i in 0..n {
+                if fixed[i]==0 {
+                    let k=i*d+j
+                    let v=rhs[k]+fv_sum(i,d,j,off,col,edge,coeff,field)
+                    part=part+std.f32.abs(v-diag[k]*field[k])
+                }
+                if (i+1)%256==0 { res=res+part; part=0.0f32 }
+            }
+            res=res+part
+            if !std.f32.is_finite(res) { return -2 }
+            count[j]=sweep.to_i32()
+            if res<=target || sweep==8 { break }
+            if sweep==0 { target=0.1f32*res }
+            for k in 0..2 {
+                for l in 0..n {
+                    let i=l
+                    if k==1 { i=n-1-l }
+                    if fixed[i]==0 {
+                        let p=i*d+j
+                        field[p]=(rhs[p]+fv_sum(i,d,j,off,col,edge,coeff,field))/diag[p]
+                    }
+                }
+            }
+        }
+    }
+    1
+}

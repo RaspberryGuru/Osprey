@@ -1,0 +1,327 @@
+namespace simple
+
+// Finite-volume pressure operator. w is positive on interior faces.
+// Store outlet conductance separately on every grid: subtracting interior
+// weights from large coarse diagonals erases the small Dirichlet contribution.
+fn pr_abs(v: f32) -> f32 {
+    if v < 0.0f32 { return -v }
+    v
+}
+
+// Build inverse row sums. On the fine grid, check against the supplied
+// diagonal. Prefer exact boundary contributions, if supplied.
+@export("pr_ground")
+pub fn pr_ground(off: [i32], col: [i32], w: [f32], diag: [f32],
+                 mode: i32, mut g: [f32], mut inv: [f32]) -> i32 {
+    for i in 0..inv.len() { inv[i] = 0.0f32 }
+    for i in 0..inv.len() {
+        let d = inv[i]
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            let j = col[k].to_u64()
+            let a = w[k]
+            if !(a >= 0.0f32) { return -1 }
+            inv[j] = inv[j] + a
+            d = d + a
+        }
+        if mode != 0 {
+            let scale = diag[i] * 0.000004f32
+            if mode == 1 {
+                g[i] = 0.0f32
+                if diag[i]-d > scale { g[i] = diag[i]-d }
+            }
+            if !(pr_abs((d+g[i])-diag[i]) <= scale) { return -2 }
+        }
+        if !(g[i] >= 0.0f32) { return -3 }
+        inv[i] = 1.0f32 / (d + g[i])
+        if !(inv[i] > 0.0f32 && inv[i] <= 3.4e38f32) { return -4 }
+    }
+    1
+}
+
+// Strong-edge pair aggregation. Offsets are the upper triangle ordered
+// by increasing owner; then attach any unmatched vertex to a strong neighbor.
+// Agglomerating the leftover leaves matters on hanging-node meshes:
+// retaining singletons there can reduce a star by just one row per grid.
+@export("pr_match")
+pub fn pr_match(off: [i32], col: [i32], w: [f32], mut group: [i32],
+                mut strength: [f32]) -> i32 {
+    let id = 0i32
+    for i in 0..group.len() {
+        group[i] = -1
+        strength[i] = 0.0f32
+    }
+    for i in 0..group.len() {
+        if group[i] == -1 {
+            let best = 0.0f32
+            let next = i
+            for k in off[i].to_u64()..off[i+1].to_u64() {
+                let j = col[k].to_u64()
+                if group[j] == -1 && w[k] > best {
+                    best = w[k]
+                    next = j
+                }
+            }
+            if next != i {
+                group[i] = id
+                group[next] = id
+                id = id + 1
+            }
+        }
+    }
+    for i in 0..group.len() {
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            let j = col[k].to_u64()
+            if strength[i] == 0.0f32 && group[i] >= 0 {
+                if (group[j] < 0 || strength[j] > 0.0f32) && w[k] > strength[j] {
+                    group[j] = group[i]
+                    strength[j] = w[k]
+                }
+            } else {
+                if strength[j] == 0.0f32 && group[j] >= 0 && w[k] > strength[i] {
+                    group[i] = group[j]
+                    strength[i] = w[k]
+                }
+            }
+        }
+    }
+    for i in 0..group.len() {
+        if group[i] < 0 {
+            group[i] = id
+            id = id + 1
+        }
+    }
+    1
+}
+
+// Piecewise constant prolongation P. Coarse operator P^T A P combines
+// parallel edges; conductances inside each aggregate cancel identically.
+@export("pr_coarsen")
+pub fn pr_coarsen(group: [i32], edges: [i32], w: [f32], g: [f32],
+                  mut wc: [f32], mut gc: [f32]) -> i32 {
+    for i in 0..gc.len() { gc[i] = 0.0f32 }
+    for i in 0..wc.len() { wc[i] = 0.0f32 }
+    for i in 0..g.len() {
+        let j = group[i].to_u64()
+        gc[j] = gc[j] + g[i]
+    }
+    for i in 0..w.len() {
+        if edges[i] >= 0 {
+            let j = edges[i].to_u64()
+            wc[j] = wc[j] + w[i]
+        }
+    }
+    1
+}
+
+// Exact coarse solve via dense star elimination. Only positive additions
+// enter the Schur complement, including on the last almost-Neumann pivot.
+@export("pr_factor")
+pub fn pr_factor(off: [i32], col: [i32], w: [f32], g: [f32], mut a: [f32]) -> i32 {
+    let n = g.len()
+    for i in 0..a.len() { a[i] = 0.0f32 }
+    for i in 0..n {
+        a[i*n+i] = g[i]
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            let ij = i*n+col[k].to_u64()
+            a[ij] = a[ij] + w[k]
+        }
+    }
+    for i in 0..n {
+        let d = a[i*n+i]
+        for j in (i+1)..n { d = d + a[i*n+j] }
+        let inv = 1.0f32/d
+        if !(inv > 0.0f32 && inv <= 3.4e38f32) { return -1 }
+        for j in (i+1)..n {
+            let scale = a[i*n+j]*inv
+            a[j*n+j] = a[j*n+j] + scale*a[i*n+i]
+            for k in (j+1)..n {
+                a[j*n+k] = a[j*n+k] + scale*a[i*n+k]
+            }
+            a[i*n+j] = scale
+        }
+        a[i*n+i] = inv
+    }
+    1
+}
+
+@export("pr_direct")
+pub fn pr_direct(a: [f32], b: [f32], mut x: [f32]) -> i32 {
+    let n = b.len()
+    for i in 0..n { x[i] = b[i] }
+    for i in 0..n {
+        let v = x[i]
+        for j in (i+1)..n { x[j] = x[j]+a[i*n+j]*v }
+        x[i] = v*a[i*n+i]
+    }
+    for step in 0..n {
+        let i = n-1-step
+        let v = x[i]
+        for j in (i+1)..n { v = v+a[i*n+j]*x[j] }
+        x[i] = v
+    }
+    1
+}
+
+// Forward triangular sweep from zero. The unbalanced residual is then
+// exactly the upper-triangular contribution, restricted while streaming.
+@export("pr_down")
+pub fn pr_down(off: [i32], col: [i32], w: [f32], inv: [f32], group: [i32],
+               b: [f32], mut x: [f32], mut bc: [f32]) -> i32 {
+    for i in 0..x.len() { x[i] = b[i] }
+    for i in 0..x.len() {
+        let v = x[i]*inv[i]
+        x[i] = v
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            let j = col[k].to_u64()
+            x[j] = x[j]+w[k]*v
+        }
+    }
+    for i in 0..bc.len() { bc[i] = 0.0f32 }
+    for i in 0..x.len() {
+        let v = 0.0f32
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            v = v + w[k]*x[col[k].to_u64()]
+        }
+        let j = group[i].to_u64()
+        bc[j] = bc[j]+v
+    }
+    1
+}
+
+// Prolong correction then apply the adjoint (backward) sweep.
+@export("pr_up")
+pub fn pr_up(off: [i32], col: [i32], w: [f32], inv: [f32], group: [i32],
+             b: [f32], xc: [f32], mut x: [f32], mut lower: [f32]) -> i32 {
+    for i in 0..x.len() { lower[i] = b[i] }
+    for i in 0..x.len() {
+        let v = x[i] + xc[group[i].to_u64()]
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            let j = col[k].to_u64()
+            lower[j] = lower[j] + w[k]*v
+        }
+    }
+    for step in 0..x.len() {
+        let i = x.len()-1-step
+        let v = lower[i]
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            v = v + w[k]*x[col[k].to_u64()]
+        }
+        x[i] = v*inv[i]
+    }
+    1
+}
+
+// Owner-ordered face application never subtracts large absolute pressure
+// products on a nearly constant patch.
+fn pr_apply(off: [i32], col: [i32], w: [f32], g: [f32], p: [f32], mut y: [f32]) {
+    for i in 0..p.len() { y[i] = g[i]*p[i] }
+    for i in 0..p.len() {
+        let v = y[i]
+        let pi = p[i]
+        for k in off[i].to_u64()..off[i+1].to_u64() {
+            let j = col[k].to_u64()
+            let t = w[k]*(pi-p[j])
+            v = v + t
+            y[j] = y[j] - t
+        }
+        y[i] = v
+    }
+}
+
+// Small block reductions plus compensated accumulation. The work buffers
+// and every scalar in the iteration, including convergence decisions, are f32.
+fn pr_dot(a: [f32], b: [f32]) -> f32 {
+    let v = 0.0f32
+    let c = 0.0f32
+    for block in 0..((a.len()+31)/32) {
+        let end = block*32+32
+        if end > a.len() { end = a.len() }
+        let s = 0.0f32
+        for k in (block*32)..end { s = s+a[k]*b[k] }
+        let y = s-c
+        let t = v+y
+        c = (t-v)-y
+        v = t
+    }
+    v
+}
+
+fn pr_l1(a: [f32]) -> f32 {
+    let v = 0.0f32
+    let c = 0.0f32
+    for block in 0..((a.len()+31)/32) {
+        let end = block*32+32
+        if end > a.len() { end = a.len() }
+        let s = 0.0f32
+        for k in (block*32)..end { s = s+pr_abs(a[k]) }
+        let y = s-c
+        let t = v+y
+        c = (t-v)-y
+        v = t
+    }
+    v
+}
+
+// state = [normalizer, initial, current, rz, alpha, relative, goal, passed].
+fn pr_stop(r: [f32], mut s: [f32]) -> i32 {
+    s[2] = pr_l1(r)/s[0]
+    if !(s[2] >= 0.0f32 && s[2] < 3.4e38f32) { return -1 }
+    s[5] = 0.0f32
+    if s[1] > 0.0f32 { s[5] = s[2]/s[1] }
+    s[7] = 0.0f32
+    if s[2] <= s[6] { s[7] = 1.0f32 }
+    1
+}
+
+@export("pr_residual")
+pub fn pr_residual(off: [i32], col: [i32], w: [f32], g: [f32], b: [f32],
+                   p: [f32], first: i32, mut r: [f32], mut y: [f32], mut s: [f32]) -> i32 {
+    pr_apply(off,col,w,g,p,mut y)
+    if first == 1 {
+        // OpenFOAM's normFactor evaluated at the constant mean field.
+        for i in 0..r.len() { r[i] = 1.0f32 }
+        let mean = pr_dot(p,r)/p.len().to_f32()
+        for i in 0..r.len() {
+            let ref = g[i]*mean
+            r[i] = pr_abs(y[i]-ref)+pr_abs(b[i]-ref)
+        }
+        s[0] = pr_l1(r)+1.0e-30f32
+        if !(s[0] > 0.0f32 && s[0] < 3.4e38f32) { return -2 }
+    }
+    for i in 0..r.len() { r[i] = b[i]-y[i] }
+    if first == 1 {
+        s[1] = pr_l1(r)/s[0]
+        s[6] = s[1]*0.01f32
+        if s[6] < 1.0e-7f32 { s[6] = 1.0e-7f32 }
+    }
+    pr_stop(r,mut s)
+}
+
+@export("pr_direction")
+pub fn pr_direction(off: [i32], col: [i32], w: [f32], g: [f32], r: [f32],
+                    z: [f32], fresh: i32, mut d: [f32], mut y: [f32], mut s: [f32]) -> i32 {
+    let rz = pr_dot(r,z)
+    if !(rz > 0.0f32) { return -1 }
+    if fresh == 1 {
+        for i in 0..d.len() { d[i] = z[i] }
+    } else {
+        let beta = rz/s[3]
+        for i in 0..d.len() { d[i] = z[i]+beta*d[i] }
+    }
+    s[3] = rz
+    pr_apply(off,col,w,g,d,mut y)
+    let denom = pr_dot(d,y)
+    if !(denom > 0.0f32) { return -2 }
+    s[4] = rz/denom
+    1
+}
+
+@export("pr_update")
+pub fn pr_update(d: [f32], y: [f32], mut p: [f32], mut r: [f32], mut s: [f32]) -> i32 {
+    let a = s[4]
+    for i in 0..r.len() {
+        p[i] = p[i]+a*d[i]
+        r[i] = r[i]-a*y[i]
+    }
+    pr_stop(r,mut s)
+}

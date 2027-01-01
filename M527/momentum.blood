@@ -1,0 +1,250 @@
+namespace simple
+
+// Momentum, SIMPLE pressure equation and corrected fluxes in mechanical units
+// per density. U, gradients and acceleration use interleaved xyz components.
+@export("fv_boundary")
+pub fn fv_boundary(own: [i32], tag: [i32], n: i32, ni: i32, mut u: [f32], mut p: [f32]) -> i32 {
+    for f in ni.to_u64()..own.len() {
+        let i=own[f].to_u64()
+        let b=n.to_u64()+f-ni.to_u64()
+        p[b]=p[i]
+        if tag[f]==3 { p[b]=0.0f32 }
+        if tag[f]!=2 {
+            for j in 0..3 {
+                let v=u[3*i+j]
+                if tag[f]==4 || (tag[f]==1 && j==1) { v=0.0f32 }
+                u[3*b+j]=v
+            }
+        }
+    }
+    1
+}
+
+@export("fv_initial")
+pub fn fv_initial(own: [i32], nei: [i32], face: [f32], n: i32, u: [f32], mut phi: [f32]) -> i32 {
+    for f in 0..own.len() {
+        let s=12*f
+        let a=3*own[f].to_u64()
+        let b=0u64
+        let w=0.0f32
+        if f<nei.len() { b=3*nei[f].to_u64(); w=face[s+7] } else { b=3*(n.to_u64()+f-nei.len()) }
+        let v=0.0f32
+        for j in 0..3 { v=v+face[s+j]*(w*u[a+j]+(1.0f32-w)*u[b+j]) }
+        phi[f]=v
+    }
+    1
+}
+
+// Return the explicit part of the deviatoric stress contracted with Sf.
+@inline(always)
+fn fv_transpose(s: u64, j: u64, i: u64, sf: [f32], g: [f32]) -> f32 {
+    let k=9*i
+    let dot=sf[s]*g[k+j]+sf[s+1]*g[k+3+j]+sf[s+2]*g[k+6+j]
+    dot-0.66666666667f32*(g[k]+g[k+4]+g[k+8])*sf[s+j]
+}
+
+@export("fv_momentum")
+pub fn fv_momentum(own: [i32], nei: [i32], patch: [i32], face: [f32], cell: [f32],
+                   u: [f32], gu: [f32], gp: [f32], phi: [f32], nut: [f32], source: [f32],
+                   mut coeff: [f32], mut diag: [f32], mut rhs: [f32], mut r: [f32],
+                   mut extra: [f32]) -> i32 {
+    let n=cell.len()/5
+    let nu=1.51e-5f32
+    for i in 0..n {
+        r[i]=0.0f32
+        extra[i]=0.0f32
+        let vol=cell[5*i+3]
+        for j in 0..3 { rhs[3*i+j]=vol*source[3*i+j] }
+    }
+    for f in 0..nei.len() {
+        let a=own[f].to_u64()
+        let b=nei[f].to_u64()
+        let s=f*12
+        let w=face[s+7]
+        let z=1.0f32-w
+        let v=w*nut[a]+z*nut[b]+nu
+        let diff=v*face[s+3]
+        let c=diff*face[s+8]
+        let x=c+std.f32.max(-phi[f],0.0f32)
+        let y=c+std.f32.max( phi[f],0.0f32)
+        coeff[2*f]=x; coeff[2*f+1]=y
+        r[a]=r[a]+x
+        r[b]=r[b]+y
+        let corr: [f32;3]=[0.0f32;3]
+        let cm=0.0f32
+        let dm=0.0f32
+        for j in 0..3 {
+            let t=0.0f32
+            for k in 0..3 { t=t+face[s+9+k]*(w*gu[9*a+3*j+k]+z*gu[9*b+3*j+k]) }
+            corr[j]=t
+            cm=cm+t*t
+            let d=(u[3*b+j]-u[3*a+j])*face[s+8]
+            dm=dm+d*d
+        }
+        let lim=1.0f32
+        if cm>dm { lim=(dm/cm).sqrt() }
+        for j in 0..3 {
+            // v1912 interpolates the product in the explicit stress divergence.
+            let flux=w*(nu+nut[a])*fv_transpose(s,j,a,face,gu)
+                     +z*(nu+nut[b])*fv_transpose(s,j,b,face,gu)+diff*lim*corr[j]
+            rhs[3*a+j]=rhs[3*a+j]+flux
+            rhs[3*b+j]=rhs[3*b+j]-flux
+        }
+    }
+    for i in 0..n { diag[3*i]=r[i] }
+    for f in nei.len()..own.len() {
+        let a=own[f].to_u64()
+        let b=n+f-nei.len()
+        let s=f*12
+        let mu=nut[b]+nu
+        let c=mu*face[s+8]*face[s+3]
+        if patch[f]==1 {
+            // The only symmetry constraint is normal to y.
+            extra[a]=extra[a]+c
+        } else if patch[f]!=3 {
+            let x=c-phi[f]
+            r[a]=r[a]+x
+            for j in 0..3 { rhs[3*a+j]=rhs[3*a+j]+x*u[3*b+j] }
+        }
+        // Boundary gradient uses the specified normal derivative, with tangential
+        // terms retained except on the symmetry plane.
+        let dot=0.0f32
+        for j in 0..3 {
+            let g=(u[3*b+j]-u[3*a+j])*face[s+8]
+            if patch[f]!=1 {
+                let t=9*a+3*j
+                g=g-(gu[t]*face[s]+gu[t+1]*face[s+1]+gu[t+2]*face[s+2])/face[s+3]
+            }
+            dot=dot+g*face[s+j]
+        }
+        for j in 0..3 {
+            let value=dot*face[s+j]/(3.0f32*face[s+3])
+            if patch[f]!=1 { value=value+fv_transpose(s,j,a,face,gu) }
+            else { value=value-0.66666666667f32*(gu[9*a]+gu[9*a+8])*face[s+j] }
+            rhs[3*a+j]=rhs[3*a+j]+mu*value
+        }
+    }
+    for i in 0..n {
+        let vol=cell[5*i+3]
+        let a=std.f32.max(std.f32.abs(r[i]+extra[i]),diag[3*i])/0.7f32
+        let add=a-r[i]
+        for j in 0..3 {
+            let k=i*3+j
+            diag[k]=a
+            if j==1 { diag[k]=a+extra[i] }
+            rhs[k]=rhs[k]+add*u[k]-gp[k]*vol
+        }
+        r[i]=vol/(a+extra[i]/3.0f32)
+    }
+    1
+}
+
+// HbyA from solved U and the original matrix source, removing the old
+// predictor pressure gradient. Account for the component-wise symmetry diagonal.
+@export("fv_h")
+pub fn fv_h(own: [i32], nei: [i32], cell: [f32], coeff: [f32], diag: [f32],
+             rhs: [f32], u: [f32], gp: [f32], r: [f32], mut h: [f32]) -> i32 {
+    for i in 0..r.len() {
+        let vol=cell[5*i+3]
+        let avg=vol/r[i]
+        for j in 0..3 {
+            let k=3*i+j
+            h[k]=rhs[k]+vol*gp[k]+(avg-diag[k])*u[k]
+        }
+    }
+    for f in 0..nei.len() {
+        let a=3*own[f].to_u64()
+        let b=3*nei[f].to_u64()
+        for j in 0..3 {
+            h[a+j]=h[a+j]+coeff[2*f]*u[b+j]
+            h[b+j]=h[b+j]+coeff[2*f+1]*u[a+j]
+        }
+    }
+    for i in 0..r.len() {
+        let inv=r[i]/cell[5*i+3]
+        for j in 0..3 { h[3*i+j]=h[3*i+j]*inv }
+    }
+    1
+}
+
+@export("fv_poisson")
+pub fn fv_poisson(own: [i32], nei: [i32], patch: [i32], face: [f32],
+                  u: [f32], h: [f32], r: [f32], p: [f32], gp: [f32],
+                  mut phi: [f32], mut conduct: [f32], mut diag: [f32],
+                  mut ground: [f32], mut rhs: [f32]) -> i32 {
+    let n=r.len()
+    for i in 0..n { diag[i]=0.0f32; rhs[i]=0.0f32; ground[i]=0.0f32 }
+    for f in 0..nei.len() {
+        let a=own[f].to_u64()
+        let b=nei[f].to_u64()
+        let s=12*f
+        let w=face[s+7]
+        let z=1.0f32-w
+        let v=(w*r[a]+z*r[b])*face[s+3]
+        let c=v*face[s+8]
+        let flux=0.0f32
+        let corr=0.0f32
+        for j in 0..3 {
+            flux=flux+face[s+j]*(w*h[3*a+j]+z*h[3*b+j])
+            corr=corr+face[s+9+j]*(w*gp[3*a+j]+z*gp[3*b+j])
+        }
+        let bound=std.f32.abs(p[b]-p[a])*face[s+8]
+        flux=flux-v*std.f32.max(-bound,std.f32.min(bound,corr))
+        phi[f]=flux; conduct[f]=c
+        diag[a]=diag[a]+c; diag[b]=diag[b]+c
+        rhs[a]=rhs[a]-flux; rhs[b]=rhs[b]+flux
+    }
+    for f in nei.len()..own.len() {
+        let a=own[f].to_u64()
+        let b=n+f-nei.len()
+        let s=12*f
+        let flux=0.0f32
+        conduct[f]=0.0f32
+        if patch[f]==3 {
+            for j in 0..3 { flux=flux+face[s+j]*h[3*a+j] }
+            let c=r[a]*face[s+3]*face[s+8]
+            ground[a]=ground[a]+c
+            conduct[f]=c
+            diag[a]=diag[a]+c
+        } else if patch[f]==2 {
+            for j in 0..3 { flux=flux+face[s+j]*u[3*b+j] }
+        }
+        phi[f]=flux; rhs[a]=rhs[a]-flux
+    }
+    1
+}
+
+@export("fv_correct")
+pub fn fv_correct(own: [i32], nei: [i32], tag: [i32], cond: [f32], old: [f32],
+                  mut phi: [f32], mut p: [f32], mut mass: [f32]) -> i32 {
+    for i in 0..mass.len() { mass[i]=0.0f32 }
+    for f in 0..own.len() {
+        let a=own[f].to_u64()
+        let flux=phi[f]
+        if f<nei.len() {
+            let b=nei[f].to_u64()
+            flux=flux+cond[f]*(p[a]-p[b])
+            mass[b]=mass[b]-flux
+        } else if tag[f]==3 {
+            flux=flux+cond[f]*p[a]
+        }
+        phi[f]=flux; mass[a]=mass[a]+flux
+    }
+    for i in 0..mass.len() { p[i]=old[i]+0.3f32*(p[i]-old[i]) }
+    for f in nei.len()..own.len() {
+        if tag[f]!=3 { p[mass.len()+f-nei.len()]=p[own[f].to_u64()] }
+    }
+    1
+}
+
+@export("fv_velocity")
+pub fn fv_velocity(h: [f32], r: [f32], gp: [f32], mut u: [f32]) -> i32 {
+    for i in 0..r.len() {
+        for j in 0..3 {
+            let k=3*i+j
+            u[k]=h[k]-r[i]*gp[k]
+            if !std.f32.is_finite(u[k]) { return -1 }
+        }
+    }
+    1
+}

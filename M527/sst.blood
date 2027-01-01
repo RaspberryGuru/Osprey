@@ -1,0 +1,294 @@
+namespace simple
+
+// Blood 0.0.28 widens the library ln and tanh internally. The SST
+// arguments here have restricted domains, so all operations can stay f32.
+// E*y+ is positive and normal. Reduce the mantissa to [1/sqrt2,sqrt2]
+// and sum the odd atanh series through degree eleven.
+@inline(always)
+priv fn sst_log(x: f32) -> f32 {
+    let bits = x.to_bits()
+    let e = (bits >> 23).to_i32() - 127
+    let m = std.f32.from_bits((bits & 8388607u32) | 1065353216u32)
+    if m > 1.41421356237f32 { m *= 0.5f32; e += 1 }
+    let r = (m - 1.0f32)/(m + 1.0f32)
+    let z = r*r
+    let q = 1.0f32 + z*(0.33333333333f32 + z*(0.2f32 + z*(0.14285714286f32 +
+            z*(0.11111111111f32 + z*0.09090909091f32))))
+    e.to_f32()*0.69314718056f32 + 2.0f32*r*q
+}
+
+// Positive-only tanh. Eighth Lambert convergent on [0,2.26], then
+// restore the original argument via the double-angle identity.
+@inline(always)
+priv fn sst_tanh(x: f32) -> f32 {
+    if x >= 9.011f32 { return 1.0f32 }
+    let a = x
+    if x > 2.26f32 { a *= 0.5f32 }
+    if x > 4.52f32 { a *= 0.5f32 }
+    let z = a*a
+    let num = 2027025.0f32 + z*(270270.0f32 + z*(6930.0f32 + z*36.0f32))
+    let den = 2027025.0f32 + z*(945945.0f32 + z*(51975.0f32 + z*(630.0f32 + z)))
+    let t = a*num/den
+    if x > 2.26f32 { t = 2.0f32*t/(1.0f32+t*t) }
+    if x > 4.52f32 { t = 2.0f32*t/(1.0f32+t*t) }
+    std.f32.min(t,1.0f32)
+}
+
+// Incompressible SST, constant molecular viscosity. Gradients are stored
+// component-major. The stock v1912 case uses F3 off and blended omega walls.
+@inline(always)
+priv fn sst_strain(g: [f32], j: u64) -> f32 {
+    let xy = g[j+1] + g[j+3]
+    let xz = g[j+2] + g[j+6]
+    let yz = g[j+5] + g[j+7]
+    2.0f32*(g[j]*g[j] + g[j+4]*g[j+4] + g[j+8]*g[j+8]) + xy*xy + xz*xz + yz*yz
+}
+
+@inline(always)
+priv fn sst_f2(root: f32, w: f32, y: f32) -> f32 {
+    let a = (2.0f32/0.09f32) * root / (w*y)
+    let b = (500.0f32*1.51e-5f32) / (y*y*w)
+    let q = std.f32.min(std.f32.max(a,b),100.0f32)
+    if q > 4.0f32 { return 1.0f32 }
+    sst_tanh(q*q)
+}
+
+@inline(always)
+priv fn sst_f1(k: f32, root: f32, w: f32, y: f32, cd: f32) -> f32 {
+    let a = root / (0.09f32*w*y)
+    let b = (500.0f32*1.51e-5f32) / (y*y*w)
+    let c = (4.0f32*0.856f32)*k / (std.f32.max(cd,1e-10f32)*y*y)
+    let t = std.f32.min(std.f32.max(a,b),c)
+    if t > 2.0f32 { return 1.0f32 }
+    let q = t*t
+    sst_tanh(q*q)
+}
+
+// Correct the eddy viscosity before the first momentum assembly and again
+// after the k solve. Project boundary gradients onto their prescribed
+// normal derivative, retaining the tangential part of the cell gradient.
+@export("sst_viscosity")
+pub fn sst_viscosity(owner: [i32], patch: [i32], cell: [f32], face: [f32], u: [f32], gu: [f32],
+                      mut k: [f32], mut omega: [f32], mut nut: [f32]) -> i32 {
+    let n = cell.len()/5
+    let ni = owner.len()+n-k.len()
+    let nu = 1.51e-5f32
+    let cm = 0.5477225575f32
+    let ylam = 11.0f32
+    for j in 0..10 { ylam = sst_log(9.8f32*ylam)/0.41f32 }
+    for i in 0..n {
+        let y = cell[5*i+4]
+        if !(k[i] > 0.0f32 && omega[i] > 0.0f32 && y > 0.0f32) { return -1 }
+        let s = sst_strain(gu,9*i).sqrt()
+        let f = sst_f2(k[i].sqrt(),omega[i],y)
+        nut[i] = 0.31f32*k[i]/std.f32.max(0.31f32*omega[i],f*s)
+        if !nut[i].is_finite() { return -1 }
+    }
+    for f in ni..owner.len() {
+        let i = owner[f].to_u64()
+        let j = n+f-ni
+        if patch[f] == 2 || patch[f] == 3 {
+            if patch[f] == 3 { k[j] = k[i]; omega[j] = omega[i] }
+            let a = 12*f
+            let g: [f32; 9] = [0.0; 9]
+            for row in 0..3 {
+                let offset = 9*i + 3*row
+                let dot = gu[offset]*face[a] + gu[offset+1]*face[a+1] + gu[offset+2]*face[a+2]
+                let sn = 0.0f32
+                if patch[f] == 2 { sn = (u[3*j+row]-u[3*i+row])*face[a+8] }
+                let correction = (sn - dot/face[a+3])/face[a+3]
+                for col in 0..3 {
+                    g[3*row+col] = gu[offset+col] + face[a+col]*correction
+                }
+            }
+            let f2 = sst_f2(k[j].sqrt(),omega[j],cell[5*i+4])
+            nut[j] = 0.31f32*k[j] / std.f32.max(0.31f32*omega[j],f2*sst_strain(g,0).sqrt())
+        } else {
+            k[j] = k[i]
+            omega[j] = omega[i]
+            nut[j] = nut[i]
+            if patch[f] == 4 {
+                let yp = cm*cell[5*i+4]*k[i].sqrt()/nu
+                nut[j] = 0.0f32
+                if yp > ylam {
+                    nut[j] = nu*(yp*0.41f32/sst_log(9.8f32*yp) - 1.0f32)
+                }
+            }
+        }
+    }
+    1
+}
+
+// G is formed with the previous turbulent viscosity. The dilatation in
+// the transport source comes from the corrected face flux, not trace(gradU).
+@export("sst_production")
+pub fn sst_production(owner: [i32], nei: [i32], patch: [i32], face: [f32],
+                      cell: [f32], u: [f32], gu: [f32], phi: [f32],
+                      k: [f32], mut omega: [f32], nut: [f32],
+                      mut wall: [i32], mut div: [f32], mut strain: [f32],
+                      mut base: [f32], mut prod: [f32]) -> i32 {
+    let n = cell.len()/5
+    let ni = nei.len()
+    for i in 0..n {
+        let j = 9*i
+        let tr = gu[j]+gu[j+4]+gu[j+8]
+        let s2 = sst_strain(gu,j)
+        strain[i] = s2.sqrt()
+        base[i] = s2 - (2.0f32/3.0f32)*tr*tr
+        prod[i] = nut[i]*base[i]
+        div[i] = 0.0f32
+        wall[i] = 0
+    }
+    for f in 0..ni {
+        let i = owner[f].to_u64()
+        let j = nei[f].to_u64()
+        div[i] += phi[f]
+        div[j] -= phi[f]
+    }
+    for f in ni..owner.len() {
+        let i = owner[f].to_u64()
+        div[i] += phi[f]
+        if patch[f] == 4 {
+            wall[i] += 1
+            omega[i] = 0.0f32
+            prod[i] = 0.0f32
+        }
+    }
+    let nu = 1.51e-5f32
+    let cm = 0.5477225575f32
+    for f in ni..owner.len() {
+        if patch[f] == 4 {
+            let i = owner[f].to_u64()
+            let j = 3*i
+            let y = cell[5*i+4]
+            let root = k[i].sqrt()
+            let weight = 1.0f32/wall[i].to_f32()
+            let visc = 6.0f32*nu/(0.075f32*y*y)
+            let logw = root/(cm*0.41f32*y)
+            omega[i] += weight*(visc*visc + logw*logw).sqrt()
+            let speed = (u[j]*u[j]+u[j+1]*u[j+1]+u[j+2]*u[j+2]).sqrt()
+            let shear = speed*face[12*f+8]
+            prod[i] += weight*(nut[n+f-ni]+nu)*shear*cm*root/(0.41f32*y)
+        }
+    }
+    for f in ni..owner.len() {
+        let i = owner[f].to_u64()
+        if patch[f] != 2 { omega[n+f-ni] = omega[i] }
+        if patch[f] == 4 { wall[i] = 1 }
+    }
+    1
+}
+
+// Negative source coefficients are explicit. Positive coefficients add
+// to the diagonal. The two SuSp contributions must be split separately.
+@export("sst_frequency")
+pub fn sst_frequency(owner: [i32], patch: [i32], cell: [f32], face: [f32],
+                    k: [f32], omega: [f32], nut: [f32], gk: [f32], gw: [f32],
+                    strain: [f32], base: [f32], div: [f32], mut dk: [f32],
+                    mut dw: [f32], mut diag: [f32], mut rhs: [f32]) -> i32 {
+    let n = cell.len()/5
+    let ni = owner.len()+n-k.len()
+    let nu = 1.51e-5f32
+    for i in 0..n {
+        let j = 3*i
+        let vol = cell[5*i+3]
+        let y = cell[5*i+4]
+        let w = omega[i]
+        let root = k[i].sqrt()
+        let cd = 1.712f32*(gk[j]*gw[j]+gk[j+1]*gw[j+1]+gk[j+2]*gw[j+2])/w
+        let f1 = sst_f1(k[i],root,w,y,cd)
+        let f2 = sst_f2(root,w,y)
+        let gamma = 0.44f32+(5.0f32/9.0f32-0.44f32)*f1
+        let beta = 0.0828f32-0.0078f32*f1
+        let cap = (0.9f32/0.31f32)*w*std.f32.max(0.31f32*w,f2*strain[i])
+        let source = gamma*std.f32.min(base[i],cap)
+        let a = (2.0f32/3.0f32)*gamma*div[i]
+        let b = (f1-1.0f32)*cd*vol/w
+        diag[i] = beta*w*vol + std.f32.max(a,0.0f32) + std.f32.max(b,0.0f32)
+        rhs[i] = source*vol - w*(std.f32.min(a,0.0f32)+std.f32.min(b,0.0f32))
+        dk[i] = nu + (1.0f32 - 0.15f32*f1)*nut[i]
+        dw[i] = nu + (0.856f32 - 0.356f32*f1)*nut[i]
+    }
+    for f in ni..owner.len() {
+        let i = owner[f].to_u64()
+        let j = n+f-ni
+        dk[j] = dk[i]
+        dw[j] = dw[i]
+        if patch[f] == 2 {
+            let y = cell[5*i+4]
+            let a = 12*f
+            let nk = 0.0f32
+            let nw = 0.0f32
+            let dot = 0.0f32
+            for d in 0..3 {
+                let normal = face[a+d]/face[a+3]
+                nk += normal*gk[3*i+d]
+                nw += normal*gw[3*i+d]
+                dot += gk[3*i+d]*gw[3*i+d]
+            }
+            let normal = (k[j]-k[i])*(omega[j]-omega[i])*face[a+8]*face[a+8]
+            let cd = 1.712f32*(dot-nk*nw+normal)/omega[j]
+            let f1 = sst_f1(k[j],k[j].sqrt(),omega[j],y,cd)
+            dk[j] = nu + (1.0f32 - 0.15f32*f1)*nut[j]
+            dw[j] = nu + (0.856f32 - 0.356f32*f1)*nut[j]
+        }
+    }
+    1
+}
+
+@export("sst_energy")
+pub fn sst_energy(cell: [f32], k: [f32], omega: [f32], prod: [f32],
+                   div: [f32], mut diag: [f32], mut rhs: [f32]) -> i32 {
+    for i in 0..diag.len() {
+        let vol = cell[5*i+3]
+        let pk = std.f32.min(prod[i],0.9f32*k[i]*omega[i])
+        let a = (2.0f32/3.0f32)*div[i]
+        diag[i] = 0.09f32*omega[i]*vol + std.f32.max(a,0.0f32)
+        rhs[i] = pk*vol - std.f32.min(a,0.0f32)*k[i]
+    }
+    1
+}
+
+// Match the v1912 double-precision lower bounds. Recover non-positive
+// interiors from the area-weighted mean of clipped interpolated faces.
+@export("sst_bound")
+pub fn sst_bound(owner: [i32], nei: [i32], patch: [i32], face: [f32],
+                  mut q: [f32], mut numer: [f32], mut area: [f32]) -> i32 {
+    let n = numer.len()
+    let ni = nei.len()
+    let low = 1e-15f32
+    let repair = false
+    for i in 0..n {
+        if !q[i].is_finite() { return -1 }
+        if q[i] <= 0.0f32 { repair = true }
+        if q[i] > 0.0f32 && q[i] < low { q[i] = low }
+    }
+    for f in ni..owner.len() {
+        if patch[f] != 2 { q[n+f-ni] = std.f32.max(q[owner[f].to_u64()],low) }
+    }
+    if !repair { return 1 }
+    for i in 0..n {
+        numer[i] = 0.0f32
+        area[i] = 0.0f32
+    }
+    for f in 0..owner.len() {
+        let i = owner[f].to_u64()
+        let a = face[12*f+3]
+        let value = 0.0f32
+        if f < ni {
+            let j = nei[f].to_u64()
+            let w = face[12*f+7]
+            value = w*std.f32.max(q[i],low)+(1.0f32-w)*std.f32.max(q[j],low)
+            numer[j] += a*value
+            area[j] += a
+        } else {
+            value = q[n+f-ni]
+        }
+        numer[i] += a*value
+        area[i] += a
+    }
+    for i in 0..n {
+        if q[i] <= 0.0f32 { q[i] = std.f32.max(numer[i]/area[i],low) }
+    }
+    1
+}

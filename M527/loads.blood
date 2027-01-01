@@ -1,0 +1,63 @@
+namespace simple
+
+// Wall traction uses the adjacent limited gradient corrected to the no-slip
+// normal derivative. Compensated summation keeps both lanes in single precision.
+@export("fv_loads")
+pub fn fv_loads(own: [i32], tag: [i32], sf: [f32], cell: [f32], u: [f32], g: [f32],
+                p: [f32], nut: [f32], mass: [f32], reference: [f32], mut out: [f32]) -> i32 {
+    let n=cell.len()/5
+    let ni=own.len()+n-p.len()
+    let acc: [f32;6]=[0.0f32;6]
+    let err: [f32;6]=[0.0f32;6]
+    for f in ni..own.len() {
+        if tag[f]==4 {
+            let s=f*12
+            let i=own[f].to_u64()
+            let dot=0.0f32
+            let mu=nut[n+f-ni]+1.51e-5f32
+            for j in 0..3 {
+                let t=i*9+3*j
+                let normal=(g[t]*sf[s]+g[t+1]*sf[s+1]+g[t+2]*sf[s+2])/sf[s+3]
+                dot=dot+sf[s+j]*(-u[3*i+j]*sf[s+8]-normal)
+            }
+            let vals: [f32;6]=[0.0f32;6]
+            let x=sf[s+4]-reference[0]*0.001f32
+            let z=sf[s+6]-reference[2]*0.001f32
+            for c in 0..2 {
+                let j=c*2
+                let visc=mu*(sf[s+3]*sf[s+8]*u[3*i+j]-fv_transpose(s,j,i,sf,g)-sf[s+j]*dot/(3.0f32*sf[s+3]))
+                vals[c]=sf[s+j]*p[i]
+                vals[3+c]=visc
+            }
+            vals[2]=z*vals[0]-x*vals[1]
+            vals[5]=z*vals[3]-x*vals[4]
+            for j in 0..6 {
+                let y=vals[j]-err[j]
+                let t=acc[j]+y
+                err[j]=(t-acc[j])-y
+                acc[j]=t
+            }
+        }
+    }
+    let div=0.0f32
+    let volume=0.0f32
+    let block=0.0f32
+    let part=0.0f32
+    for i in 0..n {
+        block=block+std.f32.abs(mass[i])
+        part=part+cell[5*i+3]
+        if (i+1)%128==0 { div=div+block; volume=volume+part; block=0.0f32; part=0.0f32 }
+    }
+    let speed=(reference[3]*reference[3]+reference[5]*reference[5]).sqrt()
+    let cs=reference[3]/speed
+    let sn=reference[5]/speed
+    for j in 0..6 { out[4+j]=2.408f32*acc[j] }
+    let fx=out[4]+out[7]
+    let fz=out[5]+out[8]
+    out[0]=cs*fz-sn*fx
+    out[1]=cs*fx+sn*fz
+    out[2]=out[6]+out[9]
+    out[3]=(div+block)/(volume+part)
+    for j in 0..10 { if !std.f32.is_finite(out[j]) { return -1 } }
+    1
+}

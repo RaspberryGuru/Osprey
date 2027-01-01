@@ -1,0 +1,326 @@
+namespace simple
+
+struct Geo3 { x: f32, y: f32, z: f32 }
+
+fn geo_get(a: [f32], i: u64) -> Geo3 {
+    Geo3 { x: a[i], y: a[i+1], z: a[i+2] }
+}
+
+fn geo_put(mut a: [f32], i: u64, v: Geo3) {
+    a[i] = v.x
+    a[i+1] = v.y
+    a[i+2] = v.z
+}
+
+fn geo_diff(a: Geo3, b: Geo3) -> Geo3 {
+    Geo3 { x: a.x-b.x, y: a.y-b.y, z: a.z-b.z }
+}
+
+fn geo_add(a: Geo3, b: Geo3) -> Geo3 {
+    Geo3 { x: a.x+b.x, y: a.y+b.y, z: a.z+b.z }
+}
+
+fn geo_mul(a: Geo3, k: f32) -> Geo3 {
+    Geo3 { x: a.x*k, y: a.y*k, z: a.z*k }
+}
+
+fn geo_cross(a: Geo3, b: Geo3) -> Geo3 {
+    Geo3 { x: a.y*b.z-a.z*b.y, y: a.z*b.x-a.x*b.z, z: a.x*b.y-a.y*b.x }
+}
+
+fn geo_dot(a: Geo3, b: Geo3) -> f32 { a.x*b.x + a.y*b.y + a.z*b.z }
+
+fn geo_abs(a: f32) -> f32 {
+    if a < 0.0 { return -a }
+    a
+}
+
+// Triangulate around the arithmetic mean, weight each triangle centroid by
+// unsigned area. Work in a local frame to reduce cancellation on small faces.
+@export("geo_faces")
+pub fn geo_faces(points: [f32], off: [i32], ids: [i32], mut face: [f32]) -> i32 {
+    if off.len() < 2 || face.len() != 12*(off.len()-1) ||
+       off[0] != 0 || off[off.len()-1].to_u64() != ids.len() { return -1 }
+    let zero = Geo3 { x: 0.0, y: 0.0, z: 0.0 }
+    for f in 0..off.len()-1 {
+        let a = off[f].to_u64()
+        let b = off[f+1].to_u64()
+        if b < a+3 || b > ids.len() { return -2 }
+        let origin = geo_get(points, 3*ids[a].to_u64())
+        let sum = zero
+        for i in a..b {
+            sum = geo_add(sum, geo_diff(geo_get(points, 3*ids[i].to_u64()), origin))
+        }
+        let centre = geo_add(origin, geo_mul(sum, 1.0/(b-a).to_f32()))
+        let area = zero
+        let moment = zero
+        let total: f32 = 0.0
+        let prev = geo_diff(geo_get(points, 3*ids[b-1].to_u64()), centre)
+        for i in a..b {
+            let next = geo_diff(geo_get(points, 3*ids[i].to_u64()), centre)
+            let cross = geo_cross(prev, next)
+            let mag = geo_dot(cross, cross).sqrt()
+            area = geo_add(area, cross)
+            moment = geo_add(moment, geo_mul(geo_add(prev, next), mag))
+            total = total + mag
+            prev = next
+        }
+        let sf = geo_mul(area, 0.5)
+        let magnitude = geo_dot(sf,sf).sqrt()
+        if !(magnitude > 0.0) || !(total > 0.0) { return -3 }
+        geo_put(mut face, 12*f, sf)
+        face[12*f+3] = magnitude
+        geo_put(mut face, 12*f+4, geo_add(centre, geo_mul(moment, 1.0/(3.0*total))))
+    }
+    1
+}
+
+// Estimate each cell centre from adjacent faces, then use signed pyramid
+// moments about that estimate to obtain volume and the true volume centroid.
+@export("geo_cells")
+pub fn geo_cells(owner: [i32], neighbour: [i32], mut face: [f32],
+                 mut cell: [f32], mut avg: [f32]) -> i32 {
+    let n = cell.len()/5
+    let ni = neighbour.len()
+    if n == 0 || cell.len() != 5*n || avg.len() != 4*n ||
+       ni > owner.len() || face.len() != 12*owner.len() { return -1 }
+    for k in 0..cell.len() { cell[k] = 0.0 }
+    for k in 0..avg.len() { avg[k] = 0.0 }
+    for j in 0..owner.len()+ni {
+        let f = j
+        let i: u64 = 0
+        if j < owner.len() { i = owner[j].to_u64() }
+        else { f = j-owner.len(); i = neighbour[f].to_u64() }
+        if i >= n { return -2 }
+        for k in 0..3 { avg[4*i+k] = avg[4*i+k] + face[12*f+4+k] }
+        avg[4*i+3] = avg[4*i+3]+1.0
+    }
+    for i in 0..n {
+        if avg[4*i+3] < 4.0 { return -3 }
+        for k in 0..3 { avg[4*i+k] = avg[4*i+k]/avg[4*i+3] }
+    }
+    for j in 0..owner.len()+ni {
+        let f = j
+        let i: u64 = 0
+        let sign: f32 = 1.0
+        if j < owner.len() { i = owner[j].to_u64() }
+        else { f = j-owner.len(); i = neighbour[f].to_u64(); sign = -1.0 }
+        let d = geo_diff(geo_get(face, 12*f+4), geo_get(avg, 4*i))
+        let vol3 = sign*geo_dot(geo_get(face, 12*f), d)
+        let sum = geo_add(geo_get(cell, 5*i), geo_mul(d, vol3))
+        geo_put(mut cell, 5*i, sum)
+        cell[5*i+3] = cell[5*i+3]+vol3
+    }
+    for i in 0..n {
+        let vol3 = cell[5*i+3]
+        if !(vol3 > 0.0) { return -4 }
+        let centre = geo_add(geo_get(avg, 4*i), geo_mul(geo_get(cell, 5*i), 0.75/vol3))
+        geo_put(mut cell, 5*i, centre)
+        cell[5*i+3] = vol3/3.0
+    }
+    let zero = Geo3 { x: 0.0, y: 0.0, z: 0.0 }
+    for f in 0..owner.len() {
+        let a = geo_get(cell, 5*owner[f].to_u64())
+        let cf = geo_get(face, 12*f+4)
+        let normal = geo_mul(geo_get(face, 12*f), 1.0/face[12*f+3])
+        let oa = geo_dot(normal, geo_diff(cf, a))
+        let w: f32 = 1.0
+        let coeff: f32 = 0.0
+        let corr = zero
+        if f < ni {
+            let b = geo_get(cell, 5*neighbour[f].to_u64())
+            let nb = geo_abs(geo_dot(normal, geo_diff(b, cf)))
+            w = nb/(nb+geo_abs(oa))
+            let d = geo_diff(b, a)
+            let dn = geo_dot(normal, d)
+            let min_dn = 0.05*geo_dot(d,d).sqrt()
+            if dn < min_dn { dn = min_dn }
+            coeff = 1.0/dn
+            corr = geo_diff(normal, geo_mul(d, coeff))
+        } else {
+            // Uncoupled fvPatch::delta is projected onto the surface normal.
+            if !(oa > 0.0) { return -5 }
+            coeff = 1.0/oa
+        }
+        face[12*f+7] = w
+        face[12*f+8] = coeff
+        geo_put(mut face, 12*f+9, corr)
+    }
+    1
+}
+
+// Exact distance to the union of wall triangles. A wall polygon consists of
+// the fan between its face centre and each edge. The tree only culls boxes
+// farther than a known candidate, including for cells far from the surface.
+fn geo_edge(q: Geo3, a: Geo3, b: Geo3) -> f32 {
+    let e = geo_diff(b, a)
+    let r = geo_diff(q, a)
+    let d = geo_dot(r, e)
+    if d <= 0.0 { return geo_dot(r, r) }
+    let l2 = geo_dot(e,e)
+    if d >= l2 {
+        let s = geo_diff(q,b)
+        return geo_dot(s,s)
+    }
+    let diff = geo_diff(r, geo_mul(e, d/l2))
+    geo_dot(diff, diff)
+}
+
+fn geo_triangle(q: Geo3, a: Geo3, b: Geo3, c: Geo3) -> f32 {
+    let ab = geo_diff(b,a)
+    let ac = geo_diff(c,a)
+    let aq = geo_diff(q,a)
+    let norm = geo_cross(ab,ac)
+    let n2 = geo_dot(norm,norm)
+    if n2 > 0.0 && geo_dot(geo_cross(ab,aq),norm) >= 0.0 &&
+        geo_dot(geo_cross(geo_diff(c,b),geo_diff(q,b)),norm) >= 0.0 &&
+        geo_dot(geo_cross(aq,ac),norm) >= 0.0 {
+        let d = geo_dot(aq,norm)
+        return d*d/n2
+    }
+    let best = geo_edge(q,a,b)
+    let bc = geo_edge(q,b,c)
+    let ca = geo_edge(q,c,a)
+    if bc < best { best = bc }
+    if ca < best { best = ca }
+    best
+}
+
+// Median split in the widest dimension. Equal-coordinate centres are kept
+// as a middle band, so repeated coordinates on flat walls cannot stall it.
+fn geo_median(mut wall: [i32], face: [f32], lo: u64, hi: u64, axis: u64) {
+    let a = lo
+    let b = hi
+    let mid = (lo+hi)/2
+    while b > a+1 {
+        let pivot = face[12*wall[(a+b)/2].to_u64()+4+axis]
+        let left = a
+        let right = b
+        let k = left
+        while k < right {
+            let value = wall[k]
+            let x = face[12*value.to_u64()+4+axis]
+            if x < pivot {
+                wall[k] = wall[left]
+                wall[left] = value
+                left = left+1
+                k = k+1
+            } else if x > pivot {
+                right = right-1
+                wall[k] = wall[right]
+                wall[right] = value
+            } else { k = k+1 }
+        }
+        if mid < left { b = left }
+        else if mid >= right { a = right }
+        else { break }
+    }
+}
+
+fn geo_box_distance(q: Geo3, bounds: [f32], node: u64) -> f32 {
+    let b = node*6
+    let dx: f32 = 0.0
+    let dy: f32 = 0.0
+    let dz: f32 = 0.0
+    if q.x < bounds[b] { dx = bounds[b]-q.x }
+    else if q.x > bounds[b+3] { dx = q.x-bounds[b+3] }
+    if q.y < bounds[b+1] { dy = bounds[b+1]-q.y }
+    else if q.y > bounds[b+4] { dy = q.y-bounds[b+4] }
+    if q.z < bounds[b+2] { dz = bounds[b+2]-q.z }
+    else if q.z > bounds[b+5] { dz = q.z-bounds[b+5] }
+    dx*dx+dy*dy+dz*dz
+}
+
+@export("geo_wall")
+pub fn geo_wall(points: [f32], off: [i32], ids: [i32], face: [f32],
+                mut cell: [f32], mut wall: [i32], mut tree: [i32], mut bounds: [f32]) -> i32 {
+    let leaves = tree.len()/4
+    if leaves < 1 || wall.len() < leaves || tree.len() != 4*leaves ||
+       bounds.len() != 12*leaves || cell.len()%5 != 0 ||
+       off.len() < 2 || face.len() != 12*(off.len()-1) { return -1 }
+    tree[2] = 0
+    tree[3] = wall.len().to_i32()
+    for node in 1..2*leaves {
+        let lo = tree[2*node].to_u64()
+        let hi = tree[2*node+1].to_u64()
+        if lo >= hi { return -2 }
+        let base = 6*node
+        for k in 0..3 {
+            bounds[base+k] = 1e30
+            bounds[base+3+k] = -1e30
+        }
+        for idx in lo..hi {
+            let f = wall[idx].to_u64()
+            if f+1 >= off.len() { return -3 }
+            for j in off[f].to_u64()..off[f+1].to_u64() {
+                let v = 3*ids[j].to_u64()
+                for k in 0..3 {
+                    let x = points[v+k]
+                    if x < bounds[base+k] { bounds[base+k] = x }
+                    if x > bounds[base+k+3] { bounds[base+k+3] = x }
+                }
+            }
+        }
+        if node < leaves {
+            let axis: u64 = 0
+            let span: f32 = 0.0
+            for k in 0..3 {
+                let width = bounds[base+3+k]-bounds[base+k]
+                if width > span {
+                    axis = k
+                    span = width
+                }
+            }
+            geo_median(mut wall, face, lo, hi, axis)
+            tree[4*node] = lo.to_i32()
+            tree[4*node+1] = ((lo+hi)/2).to_i32()
+            tree[4*node+2] = ((lo+hi)/2).to_i32()
+            tree[4*node+3] = hi.to_i32()
+        }
+    }
+    let stack: [u64; 48] = [0; 48]
+    for i in 0..cell.len()/5 {
+        let q = geo_get(cell, 5*i)
+        let best: f32 = 1e30
+        let top: u64 = 1
+        stack[0] = 1
+        while top != 0 {
+            top = top-1
+            let node = stack[top]
+            if geo_box_distance(q, bounds, node) >= best { continue }
+            if node < leaves {
+                let a = 2*node
+                let b = a+1
+                let da = geo_box_distance(q,bounds,a)
+                let db = geo_box_distance(q,bounds,b)
+                if db < da {
+                    stack[top] = a
+                    stack[top+1] = b
+                } else {
+                    stack[top] = b
+                    stack[top+1] = a
+                }
+                top = top+2
+            } else {
+                let lo = tree[2*node].to_u64()
+                let hi = tree[2*node+1].to_u64()
+                for idx in lo..hi {
+                    let f = wall[idx].to_u64()
+                    let a = geo_get(face, 12*f+4)
+                    let first = off[f].to_u64()
+                    let last = off[f+1].to_u64()
+                    let b = geo_get(points, 3*ids[last-1].to_u64())
+                    for j in first..last {
+                        let c = geo_get(points, 3*ids[j].to_u64())
+                        let d2 = geo_triangle(q,a,b,c)
+                        if d2 < best { best = d2 }
+                        b = c
+                    }
+                }
+            }
+        }
+        if !(best > 0.0) || best >= 1e30 { return -4 }
+        cell[5*i+4] = best.sqrt()
+    }
+    1
+}

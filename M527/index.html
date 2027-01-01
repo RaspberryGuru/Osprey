@@ -1,0 +1,55 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><title>Osprey · G025 laboratory</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;padding:26px 4%;max-width:1260px;background:#0b151e;color:#eff6fa;font:15px/1.5 system-ui;font-variant-numeric:tabular-nums}
+header,nav,.keys{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #284052;padding-bottom:14px;justify-content:space-between}
+b,small{font:600 12px ui-monospace,monospace;text-transform:uppercase;letter-spacing:1.2px;color:#64deca}
+h1,h2,p{margin:0}h1{font-size:32px;letter-spacing:-1px;margin-top:18px}h2{font-size:19px;margin-bottom:8px}
+p,label,header,nav,footer,.keys{color:#abc0cf;font-size:13px}
+nav{margin:19px 0}button,input{border:1px solid #375469;border-radius:6px;padding:10px;color:inherit;background:#162d40;font:inherit}input{width:100%;margin-top:3px;padding:5px 8px;color:white}input[type=checkbox]{accent-color:#4ce0c7;width:auto}
+button{font-weight:650;color:white;padding:11px 18px;cursor:pointer}button:disabled{opacity:.5;cursor:default}#quick{background:#66e4cb;border-color:#66e4cb;color:#071d22}
+progress{accent-color:#66e4cb;width:100%;height:9px;margin:7px 0 16px}
+main{display:grid;grid-template-columns:1.65fr 1fr;gap:16px}section{background:#101f2c;border:1px solid #253a4c;border-radius:10px;padding:20px;min-width:0}
+.keys{gap:16px;margin:10px 0 5px}.keys span:before{content:'● ';color:var(--ink)}form{display:grid;grid-template-columns:repeat(2,1fr);gap:9px;margin:15px 0}
+svg{width:100%;display:block}#results,#plan{white-space:pre-line;line-height:1.7}#plan{font-size:15px;margin-bottom:12px}button[data-mix]{padding:6px 8px}#presets{gap:6px;margin:12px 0}footer{margin-top:16px}
+@media(max-width:860px){main{grid-template-columns:1fr}section{padding:12px}}
+#bars{margin:14px 0;display:grid;gap:8px;grid-template-columns:1fr 2fr 2fr;font-size:13px}
+#bars span{padding:4px;border-radius:3px}
+</style>
+<header><b>Osprey &nbsp; / &nbsp; M5.27</b><span id="gpu">Local compute</span></header>
+<h1>Powered cruise · G025</h1>
+<p>450,532 cells &nbsp; / &nbsp; 15 m/s &nbsp; / &nbsp; FP32 SIMPLE &nbsp; / &nbsp; One GPU lane</p>
+<nav><button id="quick" disabled>Estimate generation</button><button id="full" disabled>Validate 320 steps</button>
+<button id="save" disabled>Save JSON</button><label><input type="checkbox" id="adaptive" checked> Adaptive gradients</label></nav>
+<div id="status" role="status">Estimate samples steps 1–4 and 241–244. Validation runs all 320 from uniform inflow.</div>
+<progress id="progress" value="0" max="16"></progress>
+<main><section><h2>Force convergence</h2>
+<div class="keys"><span style="--ink:#8198b3">OpenFOAM FP64</span><span style="--ink:#ffbc70">Blood CPU</span><span style="--ink:#60ebcb">Hybrid</span>
+<label><input type="checkbox" id="late"> Last 80</label></div>
+<svg id="plot" viewBox="0 0 600 374" aria-label="Lift, drag and pitch versus SIMPLE iteration"></svg>
+<p id="results">The thin line is the archived reference. The two short samples are separated by a restart. Only the continuous run can pass validation.</p></section>
+<section><small>Overnight projection</small><h2>Time per generation</h2>
+<p>Adjust the workload for a single sequential lane. Planning assumptions are editable.</p>
+<nav id="presets"><button data-mix="base">G025</button><button data-mix="five">Gen 5 · M5.18</button><button data-mix="four">Gen 4 · M5.19</button></nav>
+<form id="params">
+<label>Ranked aircraft<input id="count" type="number" min="1" max="1000" value="32"></label>
+<label>Trim solves / aircraft<input id="trim" type="number" min="1" max="4" step="any" value="2"></label>
+<label>Getting probes (%)<input id="eligible" type="number" step="any" min="0" max="100" value="100"></label>
+<label>Probes / eligible<input id="probes" type="number" min="2" max="4" step="2" value="4"></label>
+<label>Extra failed solves<input id="failed" type="number" min="0" max="1000" value="0"></label>
+<label>Other s / aircraft<input id="other" type="number" min="0" max="99999" value="0"></label>
+<label>Fixed s / generation<input id="fixed" type="number" min="0" max="99999" value="0"></label>
+<label>Night length (h)<input id="hours" type="number" min="1" max="72" value="10"></label>
+<label>Mean grid cells<input type="number" min="1" max="20000000" id="cells" value="450532"></label>
+<label>Time allowance (%)<input type="number" min="0" max="1000" id="margin" value="0"></label>
+</form>
+<div id="plan">Run a sample to measure your computer.</div>
+<p>Grid scaling is linear and approximate. Other costs cover meshing, images and storage. Fixed costs cover planning and ranking. Zero excludes these costs. First-session G025 checks are additional.</p>
+</section></main>
+<section id="costs" hidden style="margin-top:16px"><h2>Where each step spends time</h2>
+<p>Median wall time in milliseconds, excluding step 1. The pressure stage includes the native coefficient refresh, communication, residual checks and overlapping CPU work. Gradient timings include any audit on that step.</p>
+<div id="bars"></div><p id="volume"></p></section>
+<footer>Keep this tab visible. The Mac runs Blood locally and sends fields to the browser over loopback. No candidates are bred or saved. Close the server with Ctrl+C.</footer>
+<script src="protocol.js"></script><script src="solver.js"></script><script src="estimate.js"></script><script src="bench.js"></script></html>

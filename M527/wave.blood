@@ -1,0 +1,201 @@
+namespace simple
+
+// Serial propagation for an uncoupled half mesh. Store face IDs as source
+// labels, so passing a wall point requires no vector copies.
+@inline(always)
+priv fn wave_better(old: f32, d: f32) -> bool {
+    let improvement = old-d
+    improvement >= 1.0e-15f32 && improvement >= 0.01f32*old
+}
+
+@export("wall_wave")
+pub fn wall_wave(owner: [i32], neighbor: [i32], patch: [i32], face: [f32],
+                 mut cell: [f32], mut off: [i32], mut adj: [i32],
+                 mut ci: [i32], mut cq: [i32], mut mark_c: [i32],
+                 mut fi: [i32], mut fq: [i32], mut mark_f: [i32], mut d2: [f32]) -> i32 {
+    let n=cell.len()/5
+    let ni=neighbor.len()
+    let nf=owner.len()
+    for i in 0..n {
+        cell[5*i+4]=1.0e30f32
+        ci[i]= -1
+        off[i]=0
+    }
+    off[n]=0
+    let nfq=0u64
+    for f in 0..nf {
+        off[owner[f].to_u64()+1] += 1
+        if f < ni { off[neighbor[f].to_u64()+1] += 1 }
+        d2[f]=1.0e30f32
+        fi[f]= -1
+        mark_f[f]=0
+        if patch[f]==4 {
+            fi[f]=f.to_i32()
+            d2[f]=0.0f32
+            fq[nfq]=f.to_i32()
+            nfq+=1
+        }
+    }
+    for i in 0..n { off[i+1]+=off[i]; mark_c[i]=off[i] }
+    for f in 0..nf {
+        let i=owner[f].to_u64()
+        adj[mark_c[i].to_u64()]=f.to_i32()
+        mark_c[i]+=1
+    }
+    for f in 0..ni {
+        let i=neighbor[f].to_u64()
+        adj[mark_c[i].to_u64()]=f.to_i32()
+        mark_c[i]+=1
+    }
+    for i in 0..n { mark_c[i]=0 }
+    let round=0u64
+    while nfq>0 {
+        round+=1
+        if round>n+1 { return -1 }
+        let ncq=0u64
+        for t in 0..nfq {
+            let f=fq[t].to_u64()
+            let tag=fi[f]
+            let p=geo_get(face,12*tag.to_u64()+4)
+            mark_f[f]=0
+            for j in 0..2 {
+                let i=owner[f].to_u64()
+                if j==1 {
+                    if f>=ni { break }
+                    i=neighbor[f].to_u64()
+                }
+                if ci[i]==tag { continue }
+                let a=geo_diff(geo_get(cell,5*i),p)
+                let d=geo_dot(a,a)
+                if wave_better(cell[5*i+4],d) {
+                    cell[5*i+4]=d
+                    ci[i]=tag
+                    if mark_c[i]==0 {
+                        cq[ncq]=i.to_i32()
+                        ncq+=1
+                        mark_c[i]=1
+                    }
+                }
+            }
+        }
+        nfq=0
+        for t in 0..ncq {
+            let i=cq[t].to_u64()
+            mark_c[i]=0
+            let tag=ci[i]
+            let p=geo_get(face,12*tag.to_u64()+4)
+            for k in off[i].to_u64()..off[i+1].to_u64() {
+                let f=adj[k].to_u64()
+                if fi[f]==tag { continue }
+                let a=geo_diff(geo_get(face,12*f+4),p)
+                let d=geo_dot(a,a)
+                if wave_better(d2[f],d) {
+                    d2[f]=d
+                    fi[f]=tag
+                    if mark_f[f]==0 {
+                        fq[nfq]=f.to_i32()
+                        nfq+=1
+                        mark_f[f]=1
+                    }
+                }
+            }
+        }
+    }
+    for i in 0..n {
+        if ci[i]<0 { return -2 }
+        cell[5*i+4]=cell[5*i+4].sqrt()
+    }
+    1
+}
+
+priv fn wave_near(q: Geo3, f: u64, face: [f32], p: [f32], start: [i32],
+                  ids: [i32]) -> f32 {
+    let centre=geo_get(face,12*f+4)
+    let a=start[f].to_u64()
+    let b=start[f+1].to_u64()
+    let x=geo_get(p,3*ids[b-1].to_u64())
+    let best=1.0e30f32
+    if b==a+3 {
+        return geo_triangle(q,geo_get(p,3*ids[a].to_u64()),geo_get(p,3*ids[a+1].to_u64()),x)
+    }
+    for k in a..b {
+        let y=geo_get(p,3*ids[k].to_u64())
+        best=std.f32.min(best,geo_triangle(q,x,y,centre))
+        x=y
+    }
+    best
+}
+
+// Correct cells touching body faces and points. For cells touching the
+// wall at vertices only, preserve the first vertex seen in patch ordering.
+@export("wave_correct")
+pub fn wave_correct(owner: [i32], neighbor: [i32], patch: [i32], face: [f32],
+                    mut cell: [f32], p: [f32], start: [i32], ids: [i32],
+                    mut rank: [i32], mut ptr: [i32], mut count: [i32],
+                    mut faces: [i32], mut selected: [i32]) -> i32 {
+    let n=cell.len()/5
+    let ni=neighbor.len()
+    let nf=owner.len()
+    let np=p.len()/3
+    let none=2147483647i32
+    for i in 0..n { selected[i]=none }
+    for i in 0..np { rank[i]=none; ptr[i]=0 }
+    ptr[np]=0
+    for f in ni..nf {
+        if patch[f]!=4 { continue }
+        for k in start[f].to_u64()..start[f+1].to_u64() {
+            let v=ids[k].to_u64()
+            if rank[v]==none { rank[v]=k.to_i32() }
+            ptr[v+1]+=1
+        }
+    }
+    for i in 0..np { ptr[i+1]+=ptr[i]; count[i]=ptr[i] }
+    for f in ni..nf {
+        if patch[f]!=4 { continue }
+        for k in start[f].to_u64()..start[f+1].to_u64() {
+            let v=ids[k].to_u64()
+            faces[count[v].to_u64()]=f.to_i32()
+            count[v]+=1
+        }
+    }
+    for f in 0..nf {
+        let i=owner[f].to_u64()
+        let point=none
+        for k in start[f].to_u64()..start[f+1].to_u64() {
+            let v=ids[k].to_u64()
+            if rank[v]<point { point=rank[v] }
+        }
+        if point<selected[i] { selected[i]=point }
+        if f<ni {
+            let j=neighbor[f].to_u64()
+            if point<selected[j] { selected[j]=point }
+        }
+    }
+    for f in ni..nf {
+        if patch[f]!=4 { continue }
+        let i=owner[f].to_u64()
+        let q=geo_get(cell,5*i)
+        let best=1.0e30f32
+        for k in start[f].to_u64()..start[f+1].to_u64() {
+            let v=ids[k].to_u64()
+            for j in ptr[v].to_u64()..ptr[v+1].to_u64() {
+                best=std.f32.min(best,wave_near(q,faces[j].to_u64(),face,p,start,ids))
+            }
+        }
+        selected[i]=none
+        cell[5*i+4]=best.sqrt()
+    }
+    for i in 0..n {
+        if selected[i]!=none {
+            let v=ids[selected[i].to_u64()].to_u64()
+            let q=geo_get(cell,5*i)
+            let best=1.0e30f32
+            for j in ptr[v].to_u64()..ptr[v+1].to_u64() {
+                best=std.f32.min(best,wave_near(q,faces[j].to_u64(),face,p,start,ids))
+            }
+            cell[5*i+4]=best.sqrt()
+        }
+        if !(cell[5*i+4]>0.0f32) { return -1 }
+    }
+    1
+}
