@@ -2,6 +2,8 @@
 
 Benchmark the 450,532-cell powered G025 half-airframe at 15 m/s. Native Blood executes the FP32 SIMPLE loop. WebGPU executes the pressure iterations and selected limited gradients. One local browser tab controls one case. This is a solver benchmark. Running it changes no campaign, fitness weights, candidate archives or Docker settings.
 
+[See the continuous 320-step Linux replay and load comparison](evidence/README.md).
+
 ## Run on the Mac
 
 Use a native Terminal, macOS 15+ on arm64, Xcode Command Line Tools, Python 3.9+ and current Chrome with hardware acceleration enabled. In the Osprey checkout on branch `m5242-pillow-talk`, run
