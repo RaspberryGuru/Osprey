@@ -1,4 +1,54 @@
-# Osprey M5.29.1–3 • Concurrent CFD and synchronization
+# Osprey M5.29.4–7 • Live solver comparison on Apple Silicon
+
+This benchmark compares the original M5.28.1 driver with M5.29.7 on the same prewarmed WebGPU device. It keeps the equations, mesh, solver limits and force reductions from M528. Every convergence decision uses current field data. There is no recorded decision replay in this comparison.
+
+## Run from the Osprey checkout
+
+Use native Terminal on macOS 15+ with Apple Silicon and the Xcode Command Line Tools. Keep M527, M528 and M529 together. With the Mac plugged in, pause Docker and other heavy jobs for consistent timings.
+
+```sh
+git switch m5242-pillow-talk
+git pull --ff-only
+cd M529
+sh run.sh compare quick
+open Osprey-M529-compare-quick.html
+```
+
+Check for an Apple device on Metal, then `SAMPLE_OK` for both drivers. For a continuous run use
+
+```sh
+sh run.sh compare full
+open Osprey-M529-compare-full.html
+```
+
+Share **Osprey-M529-compare-full.json** to analyze speed, accuracy and the one-versus-two-worker profile. For any `HOLD`, share the corresponding JSON and terminal error. The original `sh run.sh quick` and `sh run.sh full` still run M5.29.1–3.
+
+| Mode | Solver comparison | Separate queue profile |
+|---|---|---|
+| compare quick | 8 live steps on each driver. Steps 1–4 from initial fields, 241–244 from the archived step-240 restart. | 48 original-driver steps across 1 and 2 workers |
+| compare full | 320 consecutive steps per driver from initial fields. No restart within either trajectory. | 8 restart control steps followed by the same 48-step profile |
+
+The benchmark writes an atomic JSON progress file after each short step, every 20 full steps, at independent audits and after each profile width. These files are for inspection. They do not hold restart fields. A new invocation replaces its own progress file. Use `--out second.json` to retain earlier results. Only completed runs write a new HTML report.
+
+- Both main comparisons run **one solve at a time**. The optional second worker is used only to diagnose the previous queue slowdown. Add `--single` to limit profiling to one worker. The memory guard may skip the two-worker profile, returning `PARTIAL`. Check the two solver results in the JSON separately.
+- `SAMPLE_OK` covers the short windows. `SCREEN_PASS` requires full live agreement and archived OpenFOAM checks. A failed check produces `HOLD` with a position and diagnostic, never a fallback to a different solver.
+- M5.28 runs first. The speed ratio is baseline solver seconds divided by candidate solver seconds. Values above 1 favor M5.29.7. Both sums exclude setup, independent audits, diagnostics, queue profiling and output. Compare runs on the same device. Repeat if the difference is small or thermal throttling is likely. These measurements cover one G025 condition at 15 m/s. They exclude geometry generation, remeshing and campaign overhead.
+
+## What changed
+
+**5.29.4 • Command timing.** One and two workers use the original driver with a shared queue. Each worker records time in encoder creation and pass opening, command recording and pass closure, finalization, submission, blocking reads, and waiting for the encoder lock. The JSON includes cumulative and peak call duration per worker batch. These are host wall times. GPU work, driver backpressure and host scheduling can contribute to them. Avoid summing overlapping times across workers.
+
+**5.29.5 • Independent reads.** The two coarse coefficient arrays, pressure normalization and first decision are copied into one reusable staging allocation and mapped together. Pressure force, shear force and continuity are mapped as a second group at the end of each step. The shader decisions add small diagnostics. Fewer waits can come with slightly more bytes or dispatches. The report shows all three counts. Compute submissions count compute passes only. Extra copy submissions appear under `pack_submit`.
+
+**5.29.6 • GPU convergence decisions.** The GPU updates per-component transport masks after every residual in a prefix of three velocity sweeps and two sweeps for each scalar. Converged components stop receiving writes, including components already converged on entry. The host validates the mask history, applies the existing representable-correction check after sweep three if required and continues unresolved components up to the original eight-sweep cap. The pressure shader decides whether to stop, restart or schedule another 1, 2 or 4 PCG cycles. The CPU checks each decision against the original rule, enforces 48 cycles, issues the selected block and still performs the coarse Blood factorization. There is one pressure decision read per completed block. A disagreement at an FP32 threshold is a reason to stop and investigate.
+
+**5.29.7 • Live validation.** Both drivers independently restore the same inputs. Every candidate step checks the ten measured force, moment and continuity outputs against its matching M5.28 step. It also checks sweep counts, guarded components, PCG cycles and restarts. Absolute cross-driver limits are 0.001 N, 0.0002 N m and 1e−6 for normalized continuity. The independent Blood checks cover pressure residual, gradients, force reduction and projected pressure moment at steps 1, 4, 80, 160, 240 and 320 in full mode, or the endpoints of each short window. See the [archived OpenFOAM FP64 reference](../M527/g025_wave.csv). The inherited full check compares the final 80-step means within 0.10 N lift, 0.05 N drag, 0.004 N m pitch and 0.0005 Cm. Startup discrepancies are reported separately. Numerical agreement on this mesh checks solver consistency. Physical airframe validation requires separate evidence.
+
+For the optional one-row GPU regressions run `OSPREY_GPU_TEST=1 python3 -m unittest -v` with the dependencies installed. Linux software Vulkan is available through `sh run.sh compare quick --software` for functional tests only.
+
+---
+
+## Earlier benchmark · M5.29.1–3 • Concurrent CFD and synchronization
 
 Use this benchmark to decide how many independent solves to keep in flight on one device, and whether changing when the CPU waits for GPU results is worth investigating. It reuses M5.28.1's FP32 solver, G025 fixture and stopping rules. There is no campaign, solver optimization or change to checkpoints.
 
@@ -54,3 +104,18 @@ A positive signed difference means deferring the waits reduced elapsed time on t
 ## Developer checks
 
 Run `python3 -m unittest -v` with NumPy, psutil and wgpu 0.31.1 installed. Linux requires a local Blood 0.0.28 toolchain and Clang 19. For software Vulkan use `sh run.sh smoke --software`. Software-adapter timings only exercise the instrumentation.
+
+## M5.29.7 local verification
+
+Linux x86-64, Blood 0.0.28, wgpu 0.31.1, Mesa llvmpipe, G025 powered half mesh. The live candidate ran 320 steps from uniform inflow. Lift, drag, pitch and normalized continuity reproduced the [M528 Linux trace](../M528/evidence/resident.csv) exactly at all 320 steps. Pressure cycle counts also matched. No pressure checks failed. The six independent Blood probes measured a peak gradient relative L2 difference of 1.71e−7.
+
+| Final 80-step mean | M5.29.7 | OpenFOAM FP64 | Signed difference |
+|---|---:|---:|---:|
+| Lift, N | 39.95399553 | 39.95314545 | +0.00085008 |
+| Drag, N | 8.73811278 | 8.73826702 | −0.00015424 |
+| Pitch, N m | 0.11505740 | 0.11510619 | −0.00004880 |
+| Cm | 0.00924718 | 0.00925110 | −0.00000392 |
+
+Peak absolute differences against OpenFOAM during the trajectory reached 1.696 N lift, 0.784 N drag and 0.194 N m pitch. The final-window check allows startup differences.
+
+In a separate live quick comparison all eight steps matched the original driver on all ten outputs. Blocking reads fell from 162 to 66. Read payload rose from 9,128 to 11,216 bytes and compute dispatches rose from 4,138 to 4,252. The original driver completed 48 additional profile steps with identical outputs across one and two workers. Software-adapter timings cannot establish Metal performance.

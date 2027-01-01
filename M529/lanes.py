@@ -80,10 +80,13 @@ class Lane(GPU):
         start = now()
         with self.encoder_lock:
             t = now()
-            super().run(ops)
+            self.submit_compute(ops)
             self.encoder_s += now() - t
             self.lock_s += t - start
         self.dispatches += len(ops)
+
+    def submit_compute(self, ops):
+        super().run(ops)
 
     def read(self, name, dtype=F):
         t = now()
@@ -127,7 +130,7 @@ class Lane(GPU):
 def fork(template):
     """Rebind precompiled operation lists. No solution values copied from a running lane."""
     old = template.g
-    g = Lane(source=old)
+    g = type(old)(source=old)
     try:
         for name, b in old.buffers.items():
             if name in old.static:

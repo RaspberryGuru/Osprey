@@ -73,6 +73,11 @@ def trial(e, first, count, barrier):
             read_s=sum(x[2] for x in g.reads),
             submits=g.submits,
             dispatches=g.dispatches,
+            **(
+                dict(api_s=dict(g.api), api_peak_s=dict(g.peak), api_calls=dict(g.calls))
+                if hasattr(g, "api")
+                else {}
+            ),
             encoder_s=g.encoder_s,
             encoder_lock_s=g.lock_s,
             write_s=g.write_s,

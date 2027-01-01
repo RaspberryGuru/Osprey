@@ -75,4 +75,9 @@ if [ "$os" = Darwin ]; then
 fi
 echo 'Building Blood FP32 and parallel transport kernels.'
 "$py" -B ../M527/bindings.py "$work/kernels.$ext" ../M527/*.blood ../M528/graph.blood
-"$py" -B benchmark.py "$work/kernels.$ext" "$@"
+entry=benchmark.py
+if [ "${1:-}" = compare ]; then
+    entry=compare.py
+    shift
+fi
+"$py" -B "$entry" "$work/kernels.$ext" "$@"
